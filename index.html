@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#111111">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Speed Color</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- Main full-screen color canvas -->
+  <main id="color-screen" class="color-screen" role="main" aria-label="速度カラー表示">
+    <p id="status-message" class="status-message" aria-live="polite">GPS待機中</p>
+    <div id="speed-readout" class="speed-readout hidden" aria-live="off">0 km/h</div>
+  </main>
+
+  <!-- Night-time dimmer overlay -->
+  <div id="dimmer-overlay" class="dimmer-overlay" aria-hidden="true"></div>
+
+  <!-- Launch screen -->
+  <section id="start-screen" class="start-screen" aria-label="起動画面">
+    <button id="start-button" class="start-button" type="button">
+      <span class="start-button-label">開始</span>
+      <span class="start-button-hint">タップして位置情報と画面点灯を開始</span>
+    </button>
+  </section>
+
+  <!-- Floating demo speed slider (visible only during demo mode) -->
+  <div id="demo-bar" class="demo-bar hidden" role="region" aria-label="デモ速度操作">
+    <div class="demo-bar-header">
+      <span class="demo-badge">DEMO</span>
+      <span id="demo-speed-label" class="demo-speed-label">0 km/h</span>
+    </div>
+    <input
+      id="demo-slider"
+      class="slider demo-slider"
+      type="range"
+      min="0"
+      max="120"
+      step="1"
+      value="0"
+      aria-label="デモ速度 (km/h)"
+    >
+    <div class="demo-scale" aria-hidden="true">
+      <span>0</span>
+      <span>20</span>
+      <span>40</span>
+      <span>60</span>
+      <span>80</span>
+      <span>100</span>
+      <span>120</span>
+    </div>
+  </div>
+
+  <!-- Auto-hiding settings panel -->
+  <aside id="settings-panel" class="settings-panel hidden" role="dialog" aria-label="設定">
+    <div class="settings-header">
+      <h2 class="settings-title">設定</h2>
+      <button id="settings-close" class="icon-button" type="button" aria-label="設定を閉じる">×</button>
+    </div>
+
+    <div class="settings-body">
+      <!-- Dimmer -->
+      <div class="setting-group">
+        <div class="setting-row">
+          <label for="dimmer-slider" class="setting-label">減光</label>
+          <span id="dimmer-value" class="setting-value">0%</span>
+        </div>
+        <input
+          id="dimmer-slider"
+          class="slider"
+          type="range"
+          min="0"
+          max="0.85"
+          step="0.01"
+          value="0"
+        >
+      </div>
+
+      <!-- Show speed number -->
+      <div class="setting-group setting-row">
+        <label for="show-speed-toggle" class="setting-label">速度の数字を表示</label>
+        <label class="switch">
+          <input id="show-speed-toggle" type="checkbox" checked>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <!-- Demo mode -->
+      <div class="setting-group setting-row">
+        <label for="demo-mode-toggle" class="setting-label">デモモード (GPS無視)</label>
+        <label class="switch">
+          <input id="demo-mode-toggle" type="checkbox">
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <!-- Color stops -->
+      <div class="setting-group">
+        <div class="setting-row">
+          <span class="setting-label">色の停止点 (km/h → 色相 0–360)</span>
+        </div>
+        <div id="color-stops-list" class="color-stops-list"></div>
+        <button id="add-stop-button" class="secondary-button" type="button">+ 停止点を追加</button>
+      </div>
+
+      <!-- Reset -->
+      <div class="setting-group setting-footer">
+        <button id="reset-settings-button" class="danger-button" type="button">設定リセット</button>
+      </div>
+    </div>
+  </aside>
+</body>
+</html>
