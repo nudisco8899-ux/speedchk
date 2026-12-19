@@ -16,12 +16,258 @@
 <body>
   <!-- Main full-screen color canvas -->
   <main id="color-screen" class="color-screen" role="main" aria-label="速度カラー表示">
+    <!-- Horizontal speed level indicator (0-120 km/h) -->
+    <div id="speed-horizon" class="speed-horizon hidden" aria-hidden="true">
+      <div id="horizon-upper" class="horizon-upper"></div>
+      <div id="horizon-lower" class="horizon-lower"></div>
+      <div id="horizon-scale-left" class="horizon-scale horizon-scale-left"></div>
+      <div id="horizon-scale-right" class="horizon-scale horizon-scale-right"></div>
+      <div id="horizon-line" class="horizon-line"></div>
+    </div>
+
     <p id="status-message" class="status-message" aria-live="polite">GPS待機中</p>
-    <div id="speed-readout" class="speed-readout hidden" aria-live="off">0 km/h</div>
+
+    <div id="speed-readout" class="speed-readout hidden" aria-live="off">
+      <div id="speed-readout-inner" class="speed-readout-inner">
+        <span id="speed-value" class="speed-value">0</span>
+        <span class="speed-unit">km/h</span>
+      </div>
+    </div>
   </main>
 
   <!-- Night-time dimmer overlay -->
   <div id="dimmer-overlay" class="dimmer-overlay" aria-hidden="true"></div>
+
+  <!-- First-launch & guide onboarding screen -->
+  <section
+    id="onboarding-screen"
+    class="onboarding-screen hidden"
+    aria-labelledby="onboarding-title"
+    aria-hidden="true"
+  >
+    <div class="onboarding-inner">
+      <header class="onboarding-header">
+        <div class="onboarding-brand-row">
+          <div class="brand-logo" aria-label="Speed Color">
+            <svg class="brand-mark" viewBox="0 0 32 32" width="24" height="24" aria-hidden="true">
+              <path
+                d="M5 22 A11 11 0 0 1 13.5 11.3"
+                fill="none"
+                stroke="#2563eb"
+                stroke-width="3.2"
+                stroke-linecap="round"
+              />
+              <path
+                d="M13.5 11.3 A11 11 0 0 1 22.8 13.4"
+                fill="none"
+                stroke="#22c55e"
+                stroke-width="3.2"
+                stroke-linecap="round"
+              />
+              <path
+                d="M22.8 13.4 A11 11 0 0 1 27 22"
+                fill="none"
+                stroke="#ef4444"
+                stroke-width="3.2"
+                stroke-linecap="round"
+              />
+              <circle cx="16" cy="22" r="2.4" fill="#ffffff" />
+            </svg>
+            <span class="brand-name">Speed Color</span>
+          </div>
+          <button
+            id="onboarding-back-button"
+            class="onboarding-back-button hidden"
+            type="button"
+            aria-label="起動画面へ戻る"
+          >
+            閉じる
+          </button>
+        </div>
+        <h1 id="onboarding-title" class="onboarding-title">速度を色で見る</h1>
+      </header>
+
+      <div class="onboarding-hero">
+        <div class="gauge-wrap">
+          <svg
+            id="onboarding-gauge"
+            class="speed-gauge"
+            viewBox="0 0 360 222"
+            role="img"
+            aria-label="速度に応じた色の変化を示す半円スピードメーター"
+          >
+            <defs>
+              <radialGradient id="gauge-ambient-grad" cx="50%" cy="82%" r="62%">
+                <stop id="gauge-glow-stop" offset="0%" stop-color="rgb(62, 200, 182)" stop-opacity="0.28" />
+                <stop id="gauge-glow-stop-mid" offset="68%" stop-color="rgb(62, 200, 182)" stop-opacity="0.05" />
+                <stop offset="100%" stop-color="#000000" stop-opacity="0" />
+              </radialGradient>
+            </defs>
+
+            <ellipse cx="180" cy="176" rx="156" ry="128" fill="url(#gauge-ambient-grad)" />
+
+            <path
+              d="M 32 186 A 148 148 0 0 1 328 186"
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.08)"
+              stroke-width="1"
+            />
+            <path
+              d="M 76 186 A 104 104 0 0 1 284 186"
+              fill="none"
+              stroke="rgba(255, 255, 255, 0.08)"
+              stroke-width="1"
+            />
+
+            <g id="gauge-ticks" aria-hidden="true"></g>
+            <g id="gauge-labels" class="gauge-labels" aria-hidden="true"></g>
+
+            <g id="gauge-marker" aria-hidden="true">
+              <line
+                id="gauge-marker-glow"
+                x1="180"
+                y1="74"
+                x2="180"
+                y2="38"
+                stroke="rgb(62, 200, 182)"
+                stroke-width="9"
+                stroke-linecap="round"
+                opacity="0.42"
+              />
+              <line
+                id="gauge-marker-needle"
+                x1="180"
+                y1="74"
+                x2="180"
+                y2="38"
+                stroke="#ffffff"
+                stroke-width="3.2"
+                stroke-linecap="round"
+              />
+              <circle
+                id="gauge-marker-dot"
+                cx="180"
+                cy="38"
+                r="5.2"
+                fill="#ffffff"
+                stroke="rgb(62, 200, 182)"
+                stroke-width="2.5"
+              />
+            </g>
+
+            <text id="gauge-speed-value" class="gauge-speed-value" x="180" y="156" text-anchor="middle">32</text>
+            <text class="gauge-speed-unit" x="180" y="182" text-anchor="middle">km/h</text>
+            <rect id="gauge-color-bar" x="148" y="196" width="64" height="5" rx="2.5" fill="rgb(62, 200, 182)" />
+          </svg>
+        </div>
+
+        <div class="onboarding-slider-block">
+          <div class="onboarding-slider-header">
+            <label for="onboarding-slider" class="onboarding-slider-label">スライダーで速度と色を試す</label>
+            <span id="onboarding-speed-badge" class="onboarding-speed-badge" aria-live="polite">32 km/h</span>
+          </div>
+          <input
+            id="onboarding-slider"
+            class="onboarding-slider"
+            type="range"
+            min="0"
+            max="80"
+            step="1"
+            value="32"
+            aria-label="プレビュー速度 (0から80 km/h)"
+            aria-valuemin="0"
+            aria-valuemax="80"
+            aria-valuenow="32"
+            aria-valuetext="32 km/h"
+          >
+          <div class="onboarding-slider-scale" aria-hidden="true">
+            <span>0</span>
+            <span>20</span>
+            <span>40</span>
+            <span>60</span>
+            <span>80 km/h</span>
+          </div>
+        </div>
+      </div>
+
+      <ul class="onboarding-notes" aria-label="使い方と注意点">
+        <li class="onboarding-note">
+          <svg
+            class="note-icon"
+            viewBox="0 0 20 20"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3.5 13a6.5 6.5 0 0 1 13 0" />
+            <path d="M10 13l3.2-3.6" />
+            <path d="M3 16.5h14" />
+          </svg>
+          <span>速度に合わせて画面の色と横線が変化します</span>
+        </li>
+        <li class="onboarding-note">
+          <svg
+            class="note-icon"
+            viewBox="0 0 20 20"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M3.5 5.5h2M9.5 5.5h7M3.5 10h8M15.5 10h1M3.5 14.5h3.5M11 14.5h5.5" />
+            <circle cx="7.5" cy="5.5" r="1.8" />
+            <circle cx="13.5" cy="10" r="1.8" />
+            <circle cx="9" cy="14.5" r="1.8" />
+          </svg>
+          <span>画面タップで配色・表示・減光を設定できます</span>
+        </li>
+        <li class="onboarding-note">
+          <svg
+            class="note-icon"
+            viewBox="0 0 20 20"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M10 2.5l6 2.4v4.6c0 3.8-2.6 6.7-6 8-3.4-1.3-6-4.2-6-8V4.9l6-2.4z" />
+            <path d="M7.6 10.1l1.7 1.7 3.3-3.5" />
+          </svg>
+          <span>GPSは速度計測のみに使用（保存なし）。操作は停車中に</span>
+        </li>
+      </ul>
+
+      <footer class="onboarding-footer">
+        <button id="onboarding-start-button" class="onboarding-cta" type="button">GPSで開始</button>
+        <button id="onboarding-demo-button" class="onboarding-demo-cta" type="button">
+          <svg
+            class="demo-play-icon"
+            viewBox="0 0 16 16"
+            width="13"
+            height="13"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M4.2 2.8a.9.9 0 0 1 1.36-.77l8.2 4.95a.9.9 0 0 1 0 1.54l-8.2 4.95A.9.9 0 0 1 4.2 12.7V2.8z" />
+          </svg>
+          <span>デモで試す</span>
+        </button>
+      </footer>
+    </div>
+  </section>
 
   <!-- Launch screen -->
   <section id="start-screen" class="start-screen" aria-label="起動画面">
@@ -29,13 +275,32 @@
       <span class="start-button-label">開始</span>
       <span class="start-button-hint">タップして位置情報と画面点灯を開始</span>
     </button>
+    <div class="start-screen-footer">
+      <button id="start-demo-button" class="start-demo-button" type="button">
+        <svg
+          class="demo-play-icon"
+          viewBox="0 0 16 16"
+          width="13"
+          height="13"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M4.2 2.8a.9.9 0 0 1 1.36-.77l8.2 4.95a.9.9 0 0 1 0 1.54l-8.2 4.95A.9.9 0 0 1 4.2 12.7V2.8z" />
+        </svg>
+        <span>デモで試す</span>
+      </button>
+      <button id="show-onboarding-button" class="start-guide-link" type="button">使い方</button>
+    </div>
   </section>
 
   <!-- Floating demo speed slider (visible only during demo mode) -->
   <div id="demo-bar" class="demo-bar hidden" role="region" aria-label="デモ速度操作">
     <div class="demo-bar-header">
-      <span class="demo-badge">DEMO</span>
-      <span id="demo-speed-label" class="demo-speed-label">0 km/h</span>
+      <div class="demo-bar-title">
+        <span class="demo-badge">DEMO</span>
+        <span id="demo-speed-label" class="demo-speed-label">0 km/h</span>
+      </div>
+      <button id="demo-exit-button" class="demo-exit-button" type="button">終了</button>
     </div>
     <input
       id="demo-slider"
@@ -92,6 +357,15 @@
         </label>
       </div>
 
+      <!-- Show horizontal speed bar -->
+      <div class="setting-group setting-row">
+        <label for="show-horizon-toggle" class="setting-label">水平バーを表示</label>
+        <label class="switch">
+          <input id="show-horizon-toggle" type="checkbox" checked>
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
       <!-- Demo mode -->
       <div class="setting-group setting-row">
         <label for="demo-mode-toggle" class="setting-label">デモモード (GPS無視)</label>
@@ -101,8 +375,59 @@
         </label>
       </div>
 
-      <!-- Color stops -->
+      <!-- Color theme selection -->
       <div class="setting-group">
+        <div class="setting-row">
+          <span id="color-theme-label" class="setting-label">配色</span>
+        </div>
+        <div
+          id="color-theme-group"
+          class="theme-selector"
+          role="radiogroup"
+          aria-labelledby="color-theme-label"
+        >
+          <button
+            id="theme-astra-button"
+            class="theme-option"
+            type="button"
+            role="radio"
+            aria-checked="true"
+            data-theme="astra"
+          >
+            <span class="theme-option-name">Astra</span>
+            <span class="theme-option-preview theme-preview-astra" aria-hidden="true"></span>
+          </button>
+          <button
+            id="theme-classic-button"
+            class="theme-option"
+            type="button"
+            role="radio"
+            aria-checked="false"
+            data-theme="classic"
+          >
+            <span class="theme-option-name">クラシック</span>
+            <span class="theme-option-preview theme-preview-classic" aria-hidden="true"></span>
+          </button>
+          <button
+            id="theme-custom-button"
+            class="theme-option"
+            type="button"
+            role="radio"
+            aria-checked="false"
+            data-theme="custom"
+          >
+            <span class="theme-option-name">カスタム</span>
+            <span
+              id="theme-preview-custom"
+              class="theme-option-preview theme-preview-custom"
+              aria-hidden="true"
+            ></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Color stops (expanded only when Custom theme is active) -->
+      <div id="color-stops-section" class="setting-group hidden">
         <div class="setting-row">
           <span class="setting-label">色の停止点 (km/h → 色相 0–360)</span>
         </div>

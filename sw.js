@@ -1,4 +1,4 @@
-const CACHE_NAME = 'speedchk-v2';
+const CACHE_NAME = 'speedchk-v5';
 const NETWORK_TIMEOUT_MS = 3000;
 
 const PRECACHE_ASSETS = [

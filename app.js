@@ -4,6 +4,25 @@
    Pure Color & Speed Computation Functions
    ========================================================================== */
 
+const SPEED_BAR_MAX_KMH = 120;
+
+const COLOR_THEMES = Object.freeze({
+  ASTRA: 'astra',
+  CLASSIC: 'classic',
+  CUSTOM: 'custom',
+});
+
+const DEFAULT_COLOR_THEME = COLOR_THEMES.ASTRA;
+
+const ASTRA_COLOR_STOPS = Object.freeze([
+  Object.freeze({ speed: 0, hex: '#172554', r: 23, g: 37, b: 84 }),
+  Object.freeze({ speed: 20, hex: '#0D9488', r: 13, g: 148, b: 136 }),
+  Object.freeze({ speed: 40, hex: '#5EEAD4', r: 94, g: 234, b: 212 }),
+  Object.freeze({ speed: 60, hex: '#E9C46A', r: 233, g: 196, b: 106 }),
+  Object.freeze({ speed: 70, hex: '#F4845F', r: 244, g: 132, b: 95 }),
+  Object.freeze({ speed: 80, hex: '#E63956', r: 230, g: 57, b: 86 }),
+]);
+
 const DEFAULT_COLOR_STOPS = Object.freeze([
   Object.freeze({ speed: 0, hue: 220 }),
   Object.freeze({ speed: 20, hue: 140 }),
@@ -16,6 +35,7 @@ const DEFAULT_COLOR_STOPS = Object.freeze([
 const COLOR_SATURATION = 95;
 const COLOR_LIGHTNESS = 50;
 const INACTIVE_LIGHTNESS = 20; // hsl(h, 0%, 20%) === #333333
+const INACTIVE_RGB = Object.freeze({ r: 51, g: 51, b: 51 });
 
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
@@ -103,6 +123,14 @@ function formatHsl(hue, saturation, lightness) {
   return `hsl(${hue.toFixed(1)}, ${saturation.toFixed(1)}%, ${lightness.toFixed(1)}%)`;
 }
 
+function formatRgb(r, g, b) {
+  return `rgb(${Math.round(clamp(r, 0, 255))}, ${Math.round(clamp(g, 0, 255))}, ${Math.round(clamp(b, 0, 255))})`;
+}
+
+function formatRgba(r, g, b, alpha) {
+  return `rgba(${Math.round(clamp(r, 0, 255))}, ${Math.round(clamp(g, 0, 255))}, ${Math.round(clamp(b, 0, 255))}, ${clamp(alpha, 0, 1).toFixed(3)})`;
+}
+
 function interpolateHsl(from, to, t) {
   const ratio = clamp(t, 0, 1);
   return {
@@ -110,6 +138,183 @@ function interpolateHsl(from, to, t) {
     s: from.s + (to.s - from.s) * ratio,
     l: from.l + (to.l - from.l) * ratio,
   };
+}
+
+function interpolateRgb(from, to, t) {
+  const ratio = clamp(t, 0, 1);
+  return {
+    r: from.r + (to.r - from.r) * ratio,
+    g: from.g + (to.g - from.g) * ratio,
+    b: from.b + (to.b - from.b) * ratio,
+  };
+}
+
+function hslToRgb(h, s, l) {
+  const hue = (((h % 360) + 360) % 360) / 360;
+  const sat = clamp(s, 0, 100) / 100;
+  const light = clamp(l, 0, 100) / 100;
+
+  if (sat === 0) {
+    const gray = light * 255;
+    return { r: gray, g: gray, b: gray };
+  }
+
+  const q = light < 0.5 ? light * (1 + sat) : light + sat - light * sat;
+  const p = 2 * light - q;
+  const hueToChannel = (t) => {
+    let wrapped = t;
+    if (wrapped < 0) wrapped += 1;
+    if (wrapped > 1) wrapped -= 1;
+    if (wrapped < 1 / 6) return p + (q - p) * 6 * wrapped;
+    if (wrapped < 1 / 2) return q;
+    if (wrapped < 2 / 3) return p + (q - p) * (2 / 3 - wrapped) * 6;
+    return p;
+  };
+
+  return {
+    r: hueToChannel(hue + 1 / 3) * 255,
+    g: hueToChannel(hue) * 255,
+    b: hueToChannel(hue - 1 / 3) * 255,
+  };
+}
+
+function rgbToHsl(r, g, b) {
+  const rn = clamp(r, 0, 255) / 255;
+  const gn = clamp(g, 0, 255) / 255;
+  const bn = clamp(b, 0, 255) / 255;
+  const max = Math.max(rn, gn, bn);
+  const min = Math.min(rn, gn, bn);
+  const l = (max + min) / 2;
+
+  if (max === min) {
+    return { h: 0, s: 0, l: l * 100 };
+  }
+
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h;
+  if (max === rn) {
+    h = (gn - bn) / d + (gn < bn ? 6 : 0);
+  } else if (max === gn) {
+    h = (bn - rn) / d + 2;
+  } else {
+    h = (rn - gn) / d + 4;
+  }
+  return {
+    h: (h / 6) * 360,
+    s: s * 100,
+    l: l * 100,
+  };
+}
+
+/**
+ * Piecewise-linear RGB interpolation from speed (km/h) using Astra-style RGB stops.
+ */
+function computeRgbForSpeed(speedKmh, rgbStops = ASTRA_COLOR_STOPS) {
+  const stops = Array.isArray(rgbStops) && rgbStops.length > 0 ? rgbStops : ASTRA_COLOR_STOPS;
+  const safeSpeed = Number.isFinite(speedKmh) ? Math.max(0, speedKmh) : 0;
+
+  if (safeSpeed <= stops[0].speed) {
+    const first = stops[0];
+    return { r: first.r, g: first.g, b: first.b, css: formatRgb(first.r, first.g, first.b) };
+  }
+
+  const last = stops[stops.length - 1];
+  if (safeSpeed >= last.speed) {
+    return { r: last.r, g: last.g, b: last.b, css: formatRgb(last.r, last.g, last.b) };
+  }
+
+  for (let i = 0; i < stops.length - 1; i += 1) {
+    const a = stops[i];
+    const b = stops[i + 1];
+    if (safeSpeed >= a.speed && safeSpeed <= b.speed) {
+      if (b.speed === a.speed) {
+        return { r: b.r, g: b.g, b: b.b, css: formatRgb(b.r, b.g, b.b) };
+      }
+      const ratio = (safeSpeed - a.speed) / (b.speed - a.speed);
+      const rgb = interpolateRgb(a, b, ratio);
+      return { r: rgb.r, g: rgb.g, b: rgb.b, css: formatRgb(rgb.r, rgb.g, rgb.b) };
+    }
+  }
+
+  return { r: last.r, g: last.g, b: last.b, css: formatRgb(last.r, last.g, last.b) };
+}
+
+/**
+ * Resolves the speed color for the active theme ('astra' | 'classic' | 'custom').
+ */
+function resolveSpeedColor(
+  speedKmh,
+  theme = DEFAULT_COLOR_THEME,
+  customStops = DEFAULT_COLOR_STOPS
+) {
+  if (theme === COLOR_THEMES.ASTRA) {
+    const rgb = computeRgbForSpeed(speedKmh, ASTRA_COLOR_STOPS);
+    const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
+    return {
+      mode: 'rgb',
+      r: rgb.r,
+      g: rgb.g,
+      b: rgb.b,
+      hue: hsl.h,
+      saturation: hsl.s,
+      lightness: hsl.l,
+      css: rgb.css,
+    };
+  }
+
+  const stops =
+    theme === COLOR_THEMES.CUSTOM ? customStops : DEFAULT_COLOR_STOPS;
+  const hslColor = speedToColor(speedKmh, stops);
+  const rgb = hslToRgb(hslColor.hue, hslColor.saturation, hslColor.lightness);
+  return {
+    mode: 'hsl',
+    r: rgb.r,
+    g: rgb.g,
+    b: rgb.b,
+    hue: hslColor.hue,
+    saturation: hslColor.saturation,
+    lightness: hslColor.lightness,
+    css: hslColor.css,
+  };
+}
+
+function speedToLevelRatio(speedKmh, maxSpeedKmh = SPEED_BAR_MAX_KMH) {
+  const safeSpeed = Number.isFinite(speedKmh) ? speedKmh : 0;
+  const safeMax = Number.isFinite(maxSpeedKmh) && maxSpeedKmh > 0 ? maxSpeedKmh : SPEED_BAR_MAX_KMH;
+  return clamp(safeSpeed, 0, safeMax) / safeMax;
+}
+
+function hasCustomColorStops(stops) {
+  if (!Array.isArray(stops) || stops.length === 0) {
+    return false;
+  }
+  const normalized = normalizeColorStops(stops);
+  if (normalized.length !== DEFAULT_COLOR_STOPS.length) {
+    return true;
+  }
+  for (let i = 0; i < DEFAULT_COLOR_STOPS.length; i += 1) {
+    const a = normalized[i];
+    const b = DEFAULT_COLOR_STOPS[i];
+    if (Math.abs(a.speed - b.speed) > 1e-6 || Math.abs(a.hue - b.hue) > 1e-6) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizeColorTheme(theme, legacyColorStops) {
+  if (
+    theme === COLOR_THEMES.ASTRA ||
+    theme === COLOR_THEMES.CLASSIC ||
+    theme === COLOR_THEMES.CUSTOM
+  ) {
+    return theme;
+  }
+  if (hasCustomColorStops(legacyColorStops)) {
+    return COLOR_THEMES.CUSTOM;
+  }
+  return DEFAULT_COLOR_THEME;
 }
 
 function haversineDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -181,6 +386,10 @@ function applyEma(previousValue, nextValue, alpha = 0.4) {
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const STORAGE_KEY = 'speedchk_settings_v1';
+  const ONBOARDING_STORAGE_KEY = 'speedchk_onboarding_done_v1';
+  const ONBOARDING_MIN_SPEED = 0;
+  const ONBOARDING_MAX_SPEED = 80;
+  const ONBOARDING_INITIAL_SPEED = 32;
   const EMA_ALPHA = 0.4;
   const GPS_STALE_MS = 5000;
   const COLOR_FADE_MS = 1200;
@@ -190,6 +399,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const DEFAULT_SETTINGS = {
     dimmer: 0,
     showSpeed: true,
+    showHorizon: true,
+    colorTheme: DEFAULT_COLOR_THEME,
     colorStops: cloneDefaultStops(),
   };
 
@@ -200,10 +411,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         return {
           dimmer: DEFAULT_SETTINGS.dimmer,
           showSpeed: DEFAULT_SETTINGS.showSpeed,
+          showHorizon: DEFAULT_SETTINGS.showHorizon,
+          colorTheme: DEFAULT_SETTINGS.colorTheme,
           colorStops: cloneDefaultStops(),
         };
       }
       const parsed = JSON.parse(raw);
+      const colorStops = normalizeColorStops(parsed.colorStops);
+      const colorTheme = normalizeColorTheme(parsed.colorTheme, parsed.colorStops);
       return {
         dimmer: Number.isFinite(Number(parsed.dimmer))
           ? clamp(Number(parsed.dimmer), 0, MAX_DIMMER)
@@ -212,12 +427,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           typeof parsed.showSpeed === 'boolean'
             ? parsed.showSpeed
             : DEFAULT_SETTINGS.showSpeed,
-        colorStops: normalizeColorStops(parsed.colorStops),
+        showHorizon:
+          typeof parsed.showHorizon === 'boolean'
+            ? parsed.showHorizon
+            : DEFAULT_SETTINGS.showHorizon,
+        colorTheme,
+        colorStops,
       };
     } catch {
       return {
         dimmer: DEFAULT_SETTINGS.dimmer,
         showSpeed: DEFAULT_SETTINGS.showSpeed,
+        showHorizon: DEFAULT_SETTINGS.showHorizon,
+        colorTheme: DEFAULT_SETTINGS.colorTheme,
         colorStops: cloneDefaultStops(),
       };
     }
@@ -230,6 +452,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         JSON.stringify({
           dimmer: clamp(settings.dimmer, 0, MAX_DIMMER),
           showSpeed: Boolean(settings.showSpeed),
+          showHorizon: Boolean(settings.showHorizon),
+          colorTheme: normalizeColorTheme(settings.colorTheme, settings.colorStops),
           colorStops: settings.colorStops,
         })
       );
@@ -238,54 +462,156 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
   }
 
+  function loadOnboardingCompleted() {
+    try {
+      return window.localStorage.getItem(ONBOARDING_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  function saveOnboardingCompleted() {
+    try {
+      window.localStorage.setItem(ONBOARDING_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage quota or private-mode errors
+    }
+  }
+
   /**
-   * Smooth ~1.2s HSL color animator using requestAnimationFrame.
-   * Interpolates in HSL space so transitions stay vivid without muddy sRGB midpoints.
+   * Smooth ~1.2s color animator using requestAnimationFrame.
+   * Interpolates in RGB space for Astra and in HSL space for Classic/Custom
+   * while keeping both representations synced for seamless theme/inactive fades.
    */
   class ColorAnimator {
-    constructor(element, durationMs) {
+    constructor(element, durationMs, isReducedMotion = () => false) {
       this.element = element;
       this.durationMs = durationMs;
-      this.current = { h: 220, s: 0, l: INACTIVE_LIGHTNESS };
-      this.from = { ...this.current };
-      this.target = { ...this.current };
+      this.isReducedMotion =
+        typeof isReducedMotion === 'function' ? isReducedMotion : () => false;
+      this.mode = 'rgb';
+      this.currentRgb = { ...INACTIVE_RGB };
+      this.fromRgb = { ...INACTIVE_RGB };
+      this.targetRgb = { ...INACTIVE_RGB };
+      this.currentHsl = { h: 220, s: 0, l: INACTIVE_LIGHTNESS };
+      this.fromHsl = { ...this.currentHsl };
+      this.targetHsl = { ...this.currentHsl };
+      this.targetInactive = true;
       this.startTime = 0;
       this.rafId = null;
-      this.applyColor(this.current);
+      this.applyInactive();
+    }
+
+    cancelAnimation() {
+      if (this.rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(this.rafId);
+      }
+      this.rafId = null;
+    }
+
+    snapNow() {
+      this.cancelAnimation();
+      this.snapToTarget();
     }
 
     setTarget(nextTarget) {
-      const target = {
-        h: nextTarget.h,
-        s: nextTarget.s,
-        l: nextTarget.l,
-      };
+      const isInactive = Boolean(nextTarget.inactive);
+      const nextMode =
+        nextTarget.mode === 'hsl' || nextTarget.mode === 'rgb'
+          ? nextTarget.mode
+          : this.mode;
 
-      // When transitioning to gray, hold current hue so saturation simply fades out.
-      if (target.s === 0) {
-        target.h = this.current.h;
+      if (nextMode === 'rgb') {
+        const targetRgb = isInactive
+          ? { ...INACTIVE_RGB }
+          : { r: nextTarget.r, g: nextTarget.g, b: nextTarget.b };
+
+        const isSameTarget =
+          this.mode === 'rgb' &&
+          this.targetInactive === isInactive &&
+          Math.abs(targetRgb.r - this.targetRgb.r) < 0.2 &&
+          Math.abs(targetRgb.g - this.targetRgb.g) < 0.2 &&
+          Math.abs(targetRgb.b - this.targetRgb.b) < 0.2;
+
+        if (isSameTarget) {
+          if (this.isReducedMotion() && this.rafId !== null) {
+            this.snapNow();
+          }
+          return;
+        }
+
+        this.mode = 'rgb';
+        this.targetInactive = isInactive;
+        this.fromRgb = { ...this.currentRgb };
+        this.targetRgb = targetRgb;
+      } else {
+        const targetHsl = isInactive
+          ? { h: this.currentHsl.h, s: 0, l: INACTIVE_LIGHTNESS }
+          : { h: nextTarget.h, s: nextTarget.s, l: nextTarget.l };
+
+        if (this.currentHsl.s < 1 && targetHsl.s > 0) {
+          this.currentHsl.h = targetHsl.h;
+        }
+
+        const isSameTarget =
+          this.mode === 'hsl' &&
+          this.targetInactive === isInactive &&
+          Math.abs(targetHsl.h - this.targetHsl.h) < 0.05 &&
+          Math.abs(targetHsl.s - this.targetHsl.s) < 0.05 &&
+          Math.abs(targetHsl.l - this.targetHsl.l) < 0.05;
+
+        if (isSameTarget) {
+          if (this.isReducedMotion() && this.rafId !== null) {
+            this.snapNow();
+          }
+          return;
+        }
+
+        this.mode = 'hsl';
+        this.targetInactive = isInactive;
+        this.fromHsl = { ...this.currentHsl };
+        this.targetHsl = targetHsl;
       }
 
-      // When waking from gray to color, jump hue immediately so saturation fades in cleanly.
-      if (this.current.s < 1 && target.s > 0) {
-        this.current.h = target.h;
-      }
-
-      const isSameTarget =
-        Math.abs(target.h - this.target.h) < 0.05 &&
-        Math.abs(target.s - this.target.s) < 0.05 &&
-        Math.abs(target.l - this.target.l) < 0.05;
-
-      if (isSameTarget) {
+      if (
+        this.isReducedMotion() ||
+        typeof window.requestAnimationFrame !== 'function'
+      ) {
+        this.snapNow();
         return;
       }
 
-      this.from = { ...this.current };
-      this.target = target;
       this.startTime = performance.now();
-
       if (this.rafId === null) {
         this.rafId = window.requestAnimationFrame((now) => this.tick(now));
+      }
+    }
+
+    snapToTarget() {
+      if (this.mode === 'rgb') {
+        this.currentRgb = { ...this.targetRgb };
+        this.currentHsl = rgbToHsl(
+          this.currentRgb.r,
+          this.currentRgb.g,
+          this.currentRgb.b
+        );
+        if (this.targetInactive) {
+          this.applyInactive();
+        } else {
+          this.applyRgb(this.currentRgb);
+        }
+      } else {
+        this.currentHsl = { ...this.targetHsl };
+        this.currentRgb = hslToRgb(
+          this.currentHsl.h,
+          this.currentHsl.s,
+          this.currentHsl.l
+        );
+        if (this.targetInactive) {
+          this.applyInactive();
+        } else {
+          this.applyHsl(this.currentHsl);
+        }
       }
     }
 
@@ -295,43 +621,218 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       // Cubic ease-out: responsive start, gentle 1.2s settle
       const eased = 1 - Math.pow(1 - progress, 3);
 
-      this.current = interpolateHsl(this.from, this.target, eased);
-      this.applyColor(this.current);
+      if (this.mode === 'rgb') {
+        this.currentRgb = interpolateRgb(this.fromRgb, this.targetRgb, eased);
+        this.currentHsl = rgbToHsl(
+          this.currentRgb.r,
+          this.currentRgb.g,
+          this.currentRgb.b
+        );
+        this.applyRgb(this.currentRgb);
+      } else {
+        this.currentHsl = interpolateHsl(this.fromHsl, this.targetHsl, eased);
+        this.currentRgb = hslToRgb(
+          this.currentHsl.h,
+          this.currentHsl.s,
+          this.currentHsl.l
+        );
+        this.applyHsl(this.currentHsl);
+      }
 
       if (progress < 1) {
         this.rafId = window.requestAnimationFrame((nextNow) => this.tick(nextNow));
       } else {
-        this.current = { ...this.target };
-        this.applyColor(this.current);
+        this.snapToTarget();
         this.rafId = null;
       }
     }
 
-    applyColor(hsl) {
+    applyInactive() {
+      this.element.style.backgroundColor = '#333333';
+    }
+
+    applyRgb(rgb) {
+      if (
+        this.targetInactive &&
+        Math.abs(rgb.r - INACTIVE_RGB.r) < 0.5 &&
+        Math.abs(rgb.g - INACTIVE_RGB.g) < 0.5 &&
+        Math.abs(rgb.b - INACTIVE_RGB.b) < 0.5
+      ) {
+        this.applyInactive();
+      } else {
+        this.element.style.backgroundColor = formatRgb(rgb.r, rgb.g, rgb.b);
+      }
+    }
+
+    applyHsl(hsl) {
       if (hsl.s < 0.1 && Math.abs(hsl.l - INACTIVE_LIGHTNESS) < 0.1) {
-        this.element.style.backgroundColor = '#333333';
+        this.applyInactive();
       } else {
         this.element.style.backgroundColor = formatHsl(hsl.h, hsl.s, hsl.l);
       }
     }
   }
 
+  /**
+   * Smooth exponential-damping animator for the 0-120 km/h horizontal line.
+   * Dynamically parts/softens the line behind the center digits when overlapping.
+   */
+  class LevelAnimator {
+    constructor(horizonEl, getOverlapMetrics, isReducedMotion = () => false) {
+      this.horizonEl = horizonEl;
+      this.getOverlapMetrics = getOverlapMetrics;
+      this.isReducedMotion =
+        typeof isReducedMotion === 'function' ? isReducedMotion : () => false;
+      this.current = 0;
+      this.target = 0;
+      this.tauMs = 220;
+      this.lastTickMs = 0;
+      this.rafId = null;
+      this.applyRatio(0);
+    }
+
+    cancelAnimation() {
+      if (this.rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(this.rafId);
+      }
+      this.rafId = null;
+    }
+
+    snapNow() {
+      this.cancelAnimation();
+      this.current = this.target;
+      this.applyRatio(this.current);
+    }
+
+    setTarget(ratio, { fast = false } = {}) {
+      const clamped = clamp(ratio, 0, 1);
+      this.target = clamped;
+      this.tauMs = fast ? 55 : 220;
+      if (this.horizonEl) {
+        this.horizonEl.dataset.targetRatio = clamped.toFixed(4);
+      }
+
+      if (
+        this.isReducedMotion() ||
+        typeof window.requestAnimationFrame !== 'function'
+      ) {
+        this.snapNow();
+        return;
+      }
+
+      if (Math.abs(this.target - this.current) < 0.0005) {
+        this.snapNow();
+        return;
+      }
+
+      if (this.rafId === null) {
+        this.lastTickMs = performance.now();
+        this.rafId = window.requestAnimationFrame((now) => this.tick(now));
+      }
+    }
+
+    reset(ratio = 0) {
+      const clamped = clamp(ratio, 0, 1);
+      this.cancelAnimation();
+      this.current = clamped;
+      this.target = clamped;
+      if (this.horizonEl) {
+        this.horizonEl.dataset.targetRatio = clamped.toFixed(4);
+      }
+      this.applyRatio(clamped);
+    }
+
+    refreshOverlap() {
+      this.applyRatio(this.current);
+    }
+
+    tick(now) {
+      const dt = Math.max(0, Math.min(100, now - this.lastTickMs));
+      this.lastTickMs = now;
+      const factor = 1 - Math.exp(-dt / this.tauMs);
+      this.current += (this.target - this.current) * factor;
+
+      if (Math.abs(this.target - this.current) < 0.0005) {
+        this.current = this.target;
+        this.applyRatio(this.current);
+        this.rafId = null;
+      } else {
+        this.applyRatio(this.current);
+        this.rafId = window.requestAnimationFrame((nextNow) => this.tick(nextNow));
+      }
+    }
+
+    applyRatio(ratio) {
+      if (!this.horizonEl) return;
+      this.horizonEl.style.setProperty('--level-ratio', ratio.toFixed(4));
+
+      const metrics =
+        typeof this.getOverlapMetrics === 'function'
+          ? this.getOverlapMetrics(ratio)
+          : null;
+      if (!metrics || !metrics.active) {
+        this.horizonEl.style.setProperty('--line-center-alpha', '0.94');
+        return;
+      }
+
+      const alpha = 0.94 - clamp(metrics.overlap, 0, 1) * 0.86;
+      this.horizonEl.style.setProperty('--line-center-alpha', alpha.toFixed(3));
+      this.horizonEl.style.setProperty(
+        '--line-gap-inner',
+        `${Math.round(metrics.gapInner)}px`
+      );
+      this.horizonEl.style.setProperty(
+        '--line-gap-outer',
+        `${Math.round(metrics.gapOuter)}px`
+      );
+    }
+  }
+
   function initApp() {
     const colorScreen = document.getElementById('color-screen');
+    const speedHorizon = document.getElementById('speed-horizon');
+    const horizonScaleLeft = document.getElementById('horizon-scale-left');
+    const horizonScaleRight = document.getElementById('horizon-scale-right');
     const statusMessage = document.getElementById('status-message');
     const speedReadout = document.getElementById('speed-readout');
+    const speedReadoutInner = document.getElementById('speed-readout-inner');
+    const speedValue = document.getElementById('speed-value');
     const dimmerOverlay = document.getElementById('dimmer-overlay');
+    const onboardingScreen = document.getElementById('onboarding-screen');
+    const onboardingBackButton = document.getElementById('onboarding-back-button');
+    const onboardingSlider = document.getElementById('onboarding-slider');
+    const onboardingSpeedBadge = document.getElementById('onboarding-speed-badge');
+    const onboardingStartButton = document.getElementById('onboarding-start-button');
+    const onboardingDemoButton = document.getElementById('onboarding-demo-button');
+    const gaugeTicksGroup = document.getElementById('gauge-ticks');
+    const gaugeLabelsGroup = document.getElementById('gauge-labels');
+    const gaugeMarkerGlow = document.getElementById('gauge-marker-glow');
+    const gaugeMarkerNeedle = document.getElementById('gauge-marker-needle');
+    const gaugeMarkerDot = document.getElementById('gauge-marker-dot');
+    const gaugeSpeedValue = document.getElementById('gauge-speed-value');
+    const gaugeColorBar = document.getElementById('gauge-color-bar');
+    const gaugeGlowStop = document.getElementById('gauge-glow-stop');
+    const gaugeGlowStopMid = document.getElementById('gauge-glow-stop-mid');
     const startScreen = document.getElementById('start-screen');
     const startButton = document.getElementById('start-button');
+    const startDemoButton = document.getElementById('start-demo-button');
+    const showOnboardingButton = document.getElementById('show-onboarding-button');
     const demoBar = document.getElementById('demo-bar');
     const demoSlider = document.getElementById('demo-slider');
     const demoSpeedLabel = document.getElementById('demo-speed-label');
+    const demoExitButton = document.getElementById('demo-exit-button');
     const settingsPanel = document.getElementById('settings-panel');
     const settingsClose = document.getElementById('settings-close');
     const dimmerSlider = document.getElementById('dimmer-slider');
     const dimmerValue = document.getElementById('dimmer-value');
     const showSpeedToggle = document.getElementById('show-speed-toggle');
+    const showHorizonToggle = document.getElementById('show-horizon-toggle');
     const demoModeToggle = document.getElementById('demo-mode-toggle');
+    const themeButtons = Array.from(
+      document.querySelectorAll('#color-theme-group .theme-option')
+    );
+    const themePreviewCustom = document.getElementById('theme-preview-custom');
+    const colorStopsSection = document.getElementById('color-stops-section');
     const colorStopsList = document.getElementById('color-stops-list');
     const addStopButton = document.getElementById('add-stop-button');
     const resetSettingsButton = document.getElementById('reset-settings-button');
@@ -339,6 +840,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const settings = loadSettings();
     const state = {
       started: false,
+      demoOnly: false,
+      onboardingDone: loadOnboardingCompleted(),
+      onboardingSpeed: ONBOARDING_INITIAL_SPEED,
       demoMode: false,
       demoSpeed: 0,
       gpsStatus: 'waiting', // 'waiting' | 'active' | 'denied' | 'unsupported'
@@ -351,7 +855,389 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       wakeLockSentinel: null,
     };
 
-    const colorAnimator = new ColorAnimator(colorScreen, COLOR_FADE_MS);
+    const reducedMotionMql =
+      typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    function isReducedMotion() {
+      if (typeof window.matchMedia === 'function') {
+        try {
+          return Boolean(
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches
+          );
+        } catch {
+          // Fall back to cached MediaQueryList
+        }
+      }
+      return Boolean(reducedMotionMql && reducedMotionMql.matches);
+    }
+
+    const colorAnimator = new ColorAnimator(
+      colorScreen,
+      COLOR_FADE_MS,
+      isReducedMotion
+    );
+
+    function computeLineOverlapMetrics(ratio) {
+      if (!settings.showSpeed || speedReadout.classList.contains('hidden')) {
+        return { active: false, overlap: 0, gapInner: 110, gapOuter: 165 };
+      }
+
+      const viewportH = window.innerHeight || 0;
+      if (
+        speedReadoutInner &&
+        typeof speedReadoutInner.getBoundingClientRect === 'function' &&
+        viewportH > 0
+      ) {
+        const rect = speedReadoutInner.getBoundingClientRect();
+        if (rect && rect.height > 0 && rect.width > 0) {
+          const lineY = viewportH * (1 - ratio);
+          const centerY = (rect.top + rect.bottom) * 0.5;
+          const halfHeight = rect.height * 0.5 + 16;
+          const fadeMargin = 28;
+          const dist = Math.abs(lineY - centerY);
+          let overlap = 0;
+          if (dist <= halfHeight) {
+            overlap = 1;
+          } else if (dist < halfHeight + fadeMargin) {
+            overlap = 1 - (dist - halfHeight) / fadeMargin;
+          }
+          const gapInner = Math.max(48, rect.width * 0.52);
+          const gapOuter = gapInner + 42;
+          return { active: true, overlap, gapInner, gapOuter };
+        }
+      }
+
+      // Fallback band when layout geometry is unavailable
+      const centerRatio = state.demoMode ? 0.58 : 0.5;
+      const distRatio = Math.abs(ratio - centerRatio);
+      const overlap =
+        distRatio <= 0.14 ? 1 : distRatio < 0.24 ? 1 - (distRatio - 0.14) / 0.1 : 0;
+      return { active: true, overlap, gapInner: 110, gapOuter: 165 };
+    }
+
+    const levelAnimator = new LevelAnimator(
+      speedHorizon,
+      computeLineOverlapMetrics,
+      isReducedMotion
+    );
+
+    if (reducedMotionMql) {
+      const handleReducedMotionChange = () => {
+        if (isReducedMotion()) {
+          colorAnimator.snapNow();
+          levelAnimator.snapNow();
+        }
+      };
+      if (typeof reducedMotionMql.addEventListener === 'function') {
+        reducedMotionMql.addEventListener('change', handleReducedMotionChange);
+      } else if (typeof reducedMotionMql.addListener === 'function') {
+        reducedMotionMql.addListener(handleReducedMotionChange);
+      }
+    }
+
+    function buildHorizonScales() {
+      const containers = [horizonScaleLeft, horizonScaleRight].filter(Boolean);
+      containers.forEach((container) => {
+        container.textContent = '';
+        for (let speed = 0; speed <= SPEED_BAR_MAX_KMH; speed += 10) {
+          const isMajor = speed % 20 === 0;
+          const tick = document.createElement('div');
+          tick.className = `horizon-tick ${
+            isMajor ? 'horizon-tick--major' : 'horizon-tick--minor'
+          }`;
+          if (speed === 0) {
+            tick.classList.add('horizon-tick--edge-bottom');
+          } else if (speed === SPEED_BAR_MAX_KMH) {
+            tick.classList.add('horizon-tick--edge-top');
+          }
+          tick.style.bottom = `${(speed / SPEED_BAR_MAX_KMH) * 100}%`;
+
+          const mark = document.createElement('span');
+          mark.className = 'horizon-tick-mark';
+          tick.appendChild(mark);
+
+          if (isMajor && speed > 0) {
+            const label = document.createElement('span');
+            label.className = 'horizon-tick-label';
+            label.textContent = String(speed);
+            tick.appendChild(label);
+          }
+
+          container.appendChild(tick);
+        }
+      });
+    }
+
+    function updateDemoBarClearance() {
+      if (!state.demoMode || demoBar.classList.contains('hidden')) {
+        colorScreen.style.removeProperty('--demo-bar-clearance');
+        return;
+      }
+      const height = demoBar.offsetHeight;
+      if (height > 0) {
+        colorScreen.style.setProperty('--demo-bar-clearance', `${height + 18}px`);
+      }
+      levelAnimator.refreshOverlap();
+    }
+
+    /* ---------- Onboarding SVG Speedometer & Flow ---------- */
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const GAUGE_CX = 180;
+    const GAUGE_CY = 186;
+    const GAUGE_TICK_OUTER_R = 144;
+    const GAUGE_LABEL_R = 160;
+    const GAUGE_MARKER_INNER_R = 110;
+    const GAUGE_MARKER_OUTER_R = 148;
+    const gaugeTickEntries = [];
+
+    function speedToGaugeAngle(speedKmh) {
+      const ratio =
+        clamp(speedKmh, ONBOARDING_MIN_SPEED, ONBOARDING_MAX_SPEED) /
+        ONBOARDING_MAX_SPEED;
+      return Math.PI * (1 - ratio);
+    }
+
+    function gaugePolarPoint(radius, angleRad) {
+      return {
+        x: GAUGE_CX + radius * Math.cos(angleRad),
+        y: GAUGE_CY - radius * Math.sin(angleRad),
+      };
+    }
+
+    function buildOnboardingGauge() {
+      if (!gaugeTicksGroup || !gaugeLabelsGroup) return;
+
+      gaugeTicksGroup.textContent = '';
+      gaugeLabelsGroup.textContent = '';
+      gaugeTickEntries.length = 0;
+
+      for (let speed = ONBOARDING_MIN_SPEED; speed <= ONBOARDING_MAX_SPEED; speed += 1) {
+        const angle = speedToGaugeAngle(speed);
+        const isMajor = speed % 10 === 0;
+        const isMid = !isMajor && speed % 5 === 0;
+        const innerR = isMajor ? 118 : isMid ? 125 : 130;
+        const strokeWidth = isMajor ? '2.6' : isMid ? '1.9' : '1.35';
+        const inner = gaugePolarPoint(innerR, angle);
+        const outer = gaugePolarPoint(GAUGE_TICK_OUTER_R, angle);
+
+        const line = document.createElementNS(SVG_NS, 'line');
+        line.setAttribute('x1', inner.x.toFixed(2));
+        line.setAttribute('y1', inner.y.toFixed(2));
+        line.setAttribute('x2', outer.x.toFixed(2));
+        line.setAttribute('y2', outer.y.toFixed(2));
+        line.setAttribute('stroke-width', strokeWidth);
+        line.setAttribute('stroke-linecap', 'round');
+
+        gaugeTicksGroup.appendChild(line);
+        gaugeTickEntries.push({ speed, line });
+      }
+
+      [0, 20, 40, 60, 80].forEach((speed) => {
+        const angle = speedToGaugeAngle(speed);
+        const pos = gaugePolarPoint(GAUGE_LABEL_R, angle);
+        const label = document.createElementNS(SVG_NS, 'text');
+        label.setAttribute('x', pos.x.toFixed(2));
+        label.setAttribute('y', pos.y.toFixed(2));
+        label.setAttribute('text-anchor', 'middle');
+        label.setAttribute('dominant-baseline', 'middle');
+        label.textContent = String(speed);
+        gaugeLabelsGroup.appendChild(label);
+      });
+    }
+
+    function buildThemeGradient(theme, customStops) {
+      const samples = [];
+      for (let speed = ONBOARDING_MIN_SPEED; speed <= ONBOARDING_MAX_SPEED; speed += 10) {
+        const pct = ((speed - ONBOARDING_MIN_SPEED) / ONBOARDING_MAX_SPEED) * 100;
+        const resolved = resolveSpeedColor(speed, theme, customStops);
+        samples.push(`${resolved.css} ${pct.toFixed(1)}%`);
+      }
+      return `linear-gradient(90deg, ${samples.join(', ')})`;
+    }
+
+    function updateOnboardingPreview(speedKmh) {
+      const speed = clamp(
+        Math.round(Number(speedKmh)),
+        ONBOARDING_MIN_SPEED,
+        ONBOARDING_MAX_SPEED
+      );
+      state.onboardingSpeed = speed;
+
+      const color = resolveSpeedColor(
+        speed,
+        settings.colorTheme,
+        settings.colorStops
+      );
+      if (onboardingScreen) {
+        onboardingScreen.style.setProperty('--preview-hue', color.hue.toFixed(1));
+        onboardingScreen.style.setProperty('--preview-color', color.css);
+        onboardingScreen.style.setProperty(
+          '--preview-glow',
+          formatRgba(color.r, color.g, color.b, 0.2)
+        );
+        onboardingScreen.style.setProperty(
+          '--slider-gradient',
+          buildThemeGradient(settings.colorTheme, settings.colorStops)
+        );
+      }
+
+      gaugeTickEntries.forEach((entry) => {
+        const tickColor = resolveSpeedColor(
+          entry.speed,
+          settings.colorTheme,
+          settings.colorStops
+        );
+        entry.line.setAttribute('stroke', tickColor.css);
+        entry.line.setAttribute('opacity', entry.speed <= speed ? '1' : '0.26');
+      });
+
+      const angle = speedToGaugeAngle(speed);
+      const markerInner = gaugePolarPoint(GAUGE_MARKER_INNER_R, angle);
+      const markerOuter = gaugePolarPoint(GAUGE_MARKER_OUTER_R, angle);
+
+      if (gaugeMarkerGlow) {
+        gaugeMarkerGlow.setAttribute('x1', markerInner.x.toFixed(2));
+        gaugeMarkerGlow.setAttribute('y1', markerInner.y.toFixed(2));
+        gaugeMarkerGlow.setAttribute('x2', markerOuter.x.toFixed(2));
+        gaugeMarkerGlow.setAttribute('y2', markerOuter.y.toFixed(2));
+        gaugeMarkerGlow.setAttribute('stroke', color.css);
+      }
+
+      if (gaugeMarkerNeedle) {
+        gaugeMarkerNeedle.setAttribute('x1', markerInner.x.toFixed(2));
+        gaugeMarkerNeedle.setAttribute('y1', markerInner.y.toFixed(2));
+        gaugeMarkerNeedle.setAttribute('x2', markerOuter.x.toFixed(2));
+        gaugeMarkerNeedle.setAttribute('y2', markerOuter.y.toFixed(2));
+      }
+
+      if (gaugeMarkerDot) {
+        gaugeMarkerDot.setAttribute('cx', markerOuter.x.toFixed(2));
+        gaugeMarkerDot.setAttribute('cy', markerOuter.y.toFixed(2));
+        gaugeMarkerDot.setAttribute('stroke', color.css);
+      }
+
+      if (gaugeSpeedValue) {
+        gaugeSpeedValue.textContent = String(speed);
+      }
+      if (gaugeColorBar) {
+        gaugeColorBar.setAttribute('fill', color.css);
+      }
+      if (gaugeGlowStop) {
+        gaugeGlowStop.setAttribute('stop-color', color.css);
+      }
+      if (gaugeGlowStopMid) {
+        gaugeGlowStopMid.setAttribute('stop-color', color.css);
+      }
+      if (onboardingSpeedBadge) {
+        onboardingSpeedBadge.textContent = `${speed} km/h`;
+      }
+      if (onboardingSlider) {
+        onboardingSlider.value = String(speed);
+        onboardingSlider.setAttribute('aria-valuenow', String(speed));
+        onboardingSlider.setAttribute('aria-valuetext', `${speed} km/h`);
+      }
+    }
+
+    function showOnboardingScreen({ allowBack = false, focusTarget = null } = {}) {
+      if (!onboardingScreen) return;
+      updateOnboardingPreview(state.onboardingSpeed);
+      if (onboardingBackButton) {
+        onboardingBackButton.classList.toggle('hidden', !allowBack);
+      }
+      startScreen.classList.add('hidden');
+      startScreen.setAttribute('aria-hidden', 'true');
+      onboardingScreen.classList.remove('hidden');
+      onboardingScreen.setAttribute('aria-hidden', 'false');
+      onboardingScreen.scrollTop = 0;
+
+      if (focusTarget && typeof focusTarget.focus === 'function') {
+        focusTarget.focus();
+      }
+    }
+
+    function showStartScreen({ restoreFocus = false } = {}) {
+      if (onboardingScreen) {
+        onboardingScreen.classList.add('hidden');
+        onboardingScreen.setAttribute('aria-hidden', 'true');
+      }
+      startScreen.classList.remove('hidden');
+      startScreen.setAttribute('aria-hidden', 'false');
+
+      if (restoreFocus && showOnboardingButton) {
+        showOnboardingButton.focus();
+      }
+    }
+
+    function startSession() {
+      state.onboardingDone = true;
+      saveOnboardingCompleted();
+      state.started = true;
+      state.demoOnly = false;
+      state.demoMode = false;
+
+      if (onboardingScreen) {
+        onboardingScreen.classList.add('hidden');
+        onboardingScreen.setAttribute('aria-hidden', 'true');
+      }
+      startScreen.classList.add('hidden');
+      startScreen.setAttribute('aria-hidden', 'true');
+
+      requestFullscreenSafe();
+      acquireWakeLock();
+      startGeolocation();
+
+      if (state.staleTimerId === null) {
+        state.staleTimerId = window.setInterval(checkGpsStaleness, 500);
+      }
+      syncSettingsControls();
+      refreshDisplay();
+    }
+
+    function startDemoSession() {
+      state.started = true;
+      state.demoOnly = true;
+      state.demoMode = true;
+      if (state.demoSpeed === 0) {
+        state.demoSpeed = 40;
+      }
+
+      if (onboardingScreen) {
+        onboardingScreen.classList.add('hidden');
+        onboardingScreen.setAttribute('aria-hidden', 'true');
+      }
+      startScreen.classList.add('hidden');
+      startScreen.setAttribute('aria-hidden', 'true');
+
+      requestFullscreenSafe();
+      acquireWakeLock();
+      syncSettingsControls();
+      refreshDisplay();
+      updateDemoBarClearance();
+    }
+
+    function exitDemoMode() {
+      state.demoMode = false;
+      demoBar.classList.add('hidden');
+      colorScreen.classList.remove('is-demo-active');
+      demoModeToggle.checked = false;
+      updateDemoBarClearance();
+
+      if (state.demoOnly) {
+        state.demoOnly = false;
+        state.started = false;
+        hideSettingsPanel();
+        releaseWakeLock();
+        showStartScreen();
+        refreshDisplay();
+        return;
+      }
+
+      checkGpsStaleness();
+      refreshDisplay();
+    }
 
     /* ---------- Display & Settings Rendering ---------- */
 
@@ -362,34 +1248,56 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       dimmerValue.textContent = `${Math.round(opacity * 100)}%`;
     }
 
+    function updateSpeedDisplay(speedKmh, { fastLevel = false } = {}) {
+      statusMessage.classList.add('hidden');
+      const color = resolveSpeedColor(
+        speedKmh,
+        settings.colorTheme,
+        settings.colorStops
+      );
+      colorAnimator.setTarget({
+        mode: color.mode,
+        r: color.r,
+        g: color.g,
+        b: color.b,
+        h: color.hue,
+        s: color.saturation,
+        l: color.lightness,
+        inactive: false,
+      });
+
+      if (speedValue) {
+        speedValue.textContent = String(Math.round(speedKmh));
+      } else {
+        speedReadout.textContent = `${Math.round(speedKmh)} km/h`;
+      }
+      speedReadout.classList.toggle('hidden', !settings.showSpeed);
+
+      if (speedHorizon) {
+        speedHorizon.classList.toggle('hidden', !settings.showHorizon);
+      }
+      if (settings.showHorizon) {
+        levelAnimator.setTarget(speedToLevelRatio(speedKmh), { fast: fastLevel });
+        levelAnimator.refreshOverlap();
+      } else {
+        levelAnimator.reset(speedToLevelRatio(speedKmh));
+      }
+    }
+
     function refreshDisplay() {
+      colorScreen.classList.toggle('is-demo-active', state.demoMode);
+
       if (state.demoMode) {
-        statusMessage.classList.add('hidden');
-        const color = speedToColor(state.demoSpeed, settings.colorStops);
-        colorAnimator.setTarget({
-          h: color.hue,
-          s: color.saturation,
-          l: color.lightness,
-        });
-        speedReadout.textContent = `${Math.round(state.demoSpeed)} km/h`;
-        speedReadout.classList.toggle('hidden', !settings.showSpeed);
+        updateSpeedDisplay(state.demoSpeed, { fastLevel: true });
         return;
       }
 
       if (state.gpsStatus === 'active' && state.smoothedSpeedKmh !== null) {
-        statusMessage.classList.add('hidden');
-        const color = speedToColor(state.smoothedSpeedKmh, settings.colorStops);
-        colorAnimator.setTarget({
-          h: color.hue,
-          s: color.saturation,
-          l: color.lightness,
-        });
-        speedReadout.textContent = `${Math.round(state.smoothedSpeedKmh)} km/h`;
-        speedReadout.classList.toggle('hidden', !settings.showSpeed);
+        updateSpeedDisplay(state.smoothedSpeedKmh, { fastLevel: false });
         return;
       }
 
-      // GPS unavailable, stale, or permission denied -> dark gray #333
+      // GPS unavailable, stale, or permission denied -> dark gray #333, hide both number & bar
       if (state.gpsStatus === 'denied') {
         statusMessage.textContent = '位置情報が許可されていません';
       } else if (state.gpsStatus === 'unsupported') {
@@ -399,11 +1307,35 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       statusMessage.classList.remove('hidden');
       speedReadout.classList.add('hidden');
+      if (speedHorizon) {
+        speedHorizon.classList.add('hidden');
+      }
+      levelAnimator.reset(0);
       colorAnimator.setTarget({
-        h: colorAnimator.current.h,
-        s: 0,
-        l: INACTIVE_LIGHTNESS,
+        mode: settings.colorTheme === COLOR_THEMES.ASTRA ? 'rgb' : 'hsl',
+        inactive: true,
       });
+    }
+
+    function syncThemeControls() {
+      themeButtons.forEach((btn) => {
+        const isActive = btn.dataset.theme === settings.colorTheme;
+        btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+      });
+
+      if (themePreviewCustom) {
+        themePreviewCustom.style.background = buildThemeGradient(
+          COLOR_THEMES.CUSTOM,
+          settings.colorStops
+        );
+      }
+
+      if (colorStopsSection) {
+        colorStopsSection.classList.toggle(
+          'hidden',
+          settings.colorTheme !== COLOR_THEMES.CUSTOM
+        );
+      }
     }
 
     function renderColorStops() {
@@ -463,6 +1395,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           if (Number.isFinite(parsed) && parsed >= 0) {
             settings.colorStops[index].speed = parsed;
             saveSettings(settings);
+            syncThemeControls();
+            updateOnboardingPreview(state.onboardingSpeed);
             refreshDisplay();
           }
           resetSettingsAutoHideTimer();
@@ -483,6 +1417,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
               COLOR_LIGHTNESS
             );
             saveSettings(settings);
+            syncThemeControls();
+            updateOnboardingPreview(state.onboardingSpeed);
             refreshDisplay();
           }
           resetSettingsAutoHideTimer();
@@ -493,6 +1429,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           settings.colorStops.splice(index, 1);
           saveSettings(settings);
           renderColorStops();
+          syncThemeControls();
+          updateOnboardingPreview(state.onboardingSpeed);
           refreshDisplay();
           resetSettingsAutoHideTimer();
         });
@@ -505,10 +1443,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     function syncSettingsControls() {
       applyDimmer();
       showSpeedToggle.checked = settings.showSpeed;
+      if (showHorizonToggle) {
+        showHorizonToggle.checked = settings.showHorizon;
+      }
       demoModeToggle.checked = state.demoMode;
       demoBar.classList.toggle('hidden', !state.demoMode);
+      colorScreen.classList.toggle('is-demo-active', state.demoMode);
       demoSlider.value = String(state.demoSpeed);
       demoSpeedLabel.textContent = `${Math.round(state.demoSpeed)} km/h`;
+      syncThemeControls();
       renderColorStops();
     }
 
@@ -537,6 +1480,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     function showSettingsPanel() {
       settings.colorStops = normalizeColorStops(settings.colorStops);
+      syncThemeControls();
       renderColorStops();
       settingsPanel.classList.remove('hidden');
       resetSettingsAutoHideTimer();
@@ -573,6 +1517,21 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         });
       } catch {
         // Wake Lock may fail on unsupported devices or low battery; continue safely
+      }
+    }
+
+    function releaseWakeLock() {
+      const sentinel = state.wakeLockSentinel;
+      state.wakeLockSentinel = null;
+      if (sentinel && typeof sentinel.release === 'function') {
+        try {
+          const result = sentinel.release();
+          if (result && typeof result.catch === 'function') {
+            result.catch(() => {});
+          }
+        } catch {
+          // Ignore wake lock release errors
+        }
       }
     }
 
@@ -675,17 +1634,55 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
     /* ---------- Event Listeners ---------- */
 
-    startButton.addEventListener('click', () => {
-      state.started = true;
-      startScreen.classList.add('hidden');
-      requestFullscreenSafe();
-      acquireWakeLock();
-      startGeolocation();
+    startButton.addEventListener('click', startSession);
 
-      if (state.staleTimerId === null) {
-        state.staleTimerId = window.setInterval(checkGpsStaleness, 500);
+    if (startDemoButton) {
+      startDemoButton.addEventListener('click', startDemoSession);
+    }
+
+    if (onboardingStartButton) {
+      onboardingStartButton.addEventListener('click', startSession);
+    }
+
+    if (onboardingDemoButton) {
+      onboardingDemoButton.addEventListener('click', startDemoSession);
+    }
+
+    if (onboardingSlider) {
+      onboardingSlider.addEventListener('input', () => {
+        updateOnboardingPreview(onboardingSlider.value);
+      });
+    }
+
+    if (showOnboardingButton) {
+      showOnboardingButton.addEventListener('click', () => {
+        showOnboardingScreen({ allowBack: true, focusTarget: onboardingSlider });
+      });
+    }
+
+    if (onboardingBackButton) {
+      onboardingBackButton.addEventListener('click', () => {
+        showStartScreen({ restoreFocus: true });
+      });
+    }
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') return;
+      if (
+        !state.started &&
+        onboardingScreen &&
+        !onboardingScreen.classList.contains('hidden') &&
+        (state.onboardingDone ||
+          (onboardingBackButton && !onboardingBackButton.classList.contains('hidden')))
+      ) {
+        event.preventDefault();
+        showStartScreen({ restoreFocus: true });
+        return;
       }
-      refreshDisplay();
+      if (state.started && !settingsPanel.classList.contains('hidden')) {
+        event.preventDefault();
+        hideSettingsPanel();
+      }
     });
 
     colorScreen.addEventListener('click', () => {
@@ -710,6 +1707,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       event.stopPropagation();
     });
 
+    if (demoExitButton) {
+      demoExitButton.addEventListener('click', (event) => {
+        event.stopPropagation();
+        exitDemoMode();
+      });
+    }
+
     settingsClose.addEventListener('click', (event) => {
       event.stopPropagation();
       hideSettingsPanel();
@@ -729,13 +1733,45 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       resetSettingsAutoHideTimer();
     });
 
+    if (showHorizonToggle) {
+      showHorizonToggle.addEventListener('change', () => {
+        settings.showHorizon = showHorizonToggle.checked;
+        saveSettings(settings);
+        refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    }
+
+    themeButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextTheme = btn.dataset.theme;
+        if (
+          nextTheme !== COLOR_THEMES.ASTRA &&
+          nextTheme !== COLOR_THEMES.CLASSIC &&
+          nextTheme !== COLOR_THEMES.CUSTOM
+        ) {
+          return;
+        }
+        settings.colorTheme = nextTheme;
+        saveSettings(settings);
+        syncThemeControls();
+        updateOnboardingPreview(state.onboardingSpeed);
+        refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    });
+
     demoModeToggle.addEventListener('change', () => {
-      state.demoMode = demoModeToggle.checked;
-      demoBar.classList.toggle('hidden', !state.demoMode);
-      if (!state.demoMode) {
-        checkGpsStaleness();
+      if (!demoModeToggle.checked) {
+        exitDemoMode();
+        resetSettingsAutoHideTimer();
+        return;
       }
+      state.demoMode = true;
+      demoBar.classList.remove('hidden');
+      colorScreen.classList.add('is-demo-active');
       refreshDisplay();
+      updateDemoBarClearance();
       resetSettingsAutoHideTimer();
     });
 
@@ -759,6 +1795,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       ];
       saveSettings(settings);
       renderColorStops();
+      syncThemeControls();
+      updateOnboardingPreview(state.onboardingSpeed);
       refreshDisplay();
       resetSettingsAutoHideTimer();
     });
@@ -766,14 +1804,35 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     resetSettingsButton.addEventListener('click', () => {
       settings.dimmer = DEFAULT_SETTINGS.dimmer;
       settings.showSpeed = DEFAULT_SETTINGS.showSpeed;
+      settings.showHorizon = DEFAULT_SETTINGS.showHorizon;
+      settings.colorTheme = DEFAULT_SETTINGS.colorTheme;
       settings.colorStops = cloneDefaultStops();
-      state.demoMode = false;
       state.demoSpeed = 0;
       saveSettings(settings);
+      updateOnboardingPreview(state.onboardingSpeed);
+
+      if (state.demoOnly) {
+        syncSettingsControls();
+        exitDemoMode();
+        return;
+      }
+
+      state.demoMode = false;
       syncSettingsControls();
+      updateDemoBarClearance();
       checkGpsStaleness();
       refreshDisplay();
       resetSettingsAutoHideTimer();
+    });
+
+    window.addEventListener('resize', () => {
+      updateDemoBarClearance();
+      levelAnimator.refreshOverlap();
+    });
+
+    window.addEventListener('orientationchange', () => {
+      updateDemoBarClearance();
+      levelAnimator.refreshOverlap();
     });
 
     document.addEventListener('visibilitychange', () => {
@@ -790,6 +1849,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
 
+    buildHorizonScales();
+    buildOnboardingGauge();
+    updateOnboardingPreview(ONBOARDING_INITIAL_SPEED);
+    if (state.onboardingDone) {
+      showStartScreen();
+    } else {
+      showOnboardingScreen({ allowBack: false });
+    }
+
     syncSettingsControls();
     refreshDisplay();
   }
@@ -803,12 +1871,26 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    SPEED_BAR_MAX_KMH,
+    COLOR_THEMES,
+    DEFAULT_COLOR_THEME,
+    ASTRA_COLOR_STOPS,
     DEFAULT_COLOR_STOPS,
     normalizeColorStops,
+    hasCustomColorStops,
+    normalizeColorTheme,
     computeHueForSpeed,
+    computeRgbForSpeed,
     speedToColor,
+    resolveSpeedColor,
+    speedToLevelRatio,
     formatHsl,
+    formatRgb,
+    formatRgba,
     interpolateHsl,
+    interpolateRgb,
+    hslToRgb,
+    rgbToHsl,
     haversineDistanceMeters,
     deriveSpeedKmh,
     applyEma,
