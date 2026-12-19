@@ -4,9 +4,6 @@
    Pure Color & Speed Computation Functions
    ========================================================================== */
 
-const SPEED_BAR_MAX_KMH = 120;
-const BASE_COLOR_PEAK_KMH = 80;
-
 const ROAD_MODES = Object.freeze({
   NORMAL: 'normal',
   HIGHWAY: 'highway',
@@ -19,13 +16,23 @@ const ROAD_MODE_CONFIG = Object.freeze({
     id: ROAD_MODES.NORMAL,
     label: '一般道',
     peakKmh: 60,
+    maxKmh: 60,
+    majorTickStepKmh: 10,
+    minorTickStepKmh: 5,
   }),
   [ROAD_MODES.HIGHWAY]: Object.freeze({
     id: ROAD_MODES.HIGHWAY,
     label: '高速道路',
     peakKmh: 100,
+    maxKmh: 100,
+    majorTickStepKmh: 20,
+    minorTickStepKmh: 10,
   }),
 });
+
+const SPEED_BAR_MAX_KMH = ROAD_MODE_CONFIG[DEFAULT_ROAD_MODE].maxKmh;
+const DEMO_MAX_SPEED_KMH = 120;
+const BASE_COLOR_PEAK_KMH = 80;
 
 const COLOR_THEMES = Object.freeze({
   ASTRA: 'astra',
@@ -74,6 +81,32 @@ function getRoadModeConfig(roadMode) {
 
 function getRoadModePeakKmh(roadMode) {
   return getRoadModeConfig(roadMode).peakKmh;
+}
+
+function getRoadModeMaxKmh(roadMode) {
+  return getRoadModeConfig(roadMode).maxKmh;
+}
+
+function getRoadModeMajorTicks(roadMode) {
+  const { maxKmh, majorTickStepKmh } = getRoadModeConfig(roadMode);
+  const ticks = [];
+  for (let speed = 0; speed <= maxKmh; speed += majorTickStepKmh) {
+    ticks.push(speed);
+  }
+  return ticks;
+}
+
+function getRoadModeScaleTicks(roadMode) {
+  const { maxKmh, majorTickStepKmh, minorTickStepKmh } = getRoadModeConfig(roadMode);
+  const ticks = [];
+  for (let speed = 0; speed <= maxKmh; speed += minorTickStepKmh) {
+    ticks.push({
+      speed,
+      isMajor: speed % majorTickStepKmh === 0,
+      ratio: speed / maxKmh,
+    });
+  }
+  return ticks;
 }
 
 function scaleStopsToPeak(stops, peakKmh) {
@@ -353,9 +386,16 @@ function resolveSpeedColor(
   };
 }
 
-function speedToLevelRatio(speedKmh, maxSpeedKmh = SPEED_BAR_MAX_KMH) {
+function speedToLevelRatio(speedKmh, maxSpeedOrRoadMode = DEFAULT_ROAD_MODE) {
   const safeSpeed = Number.isFinite(speedKmh) ? speedKmh : 0;
-  const safeMax = Number.isFinite(maxSpeedKmh) && maxSpeedKmh > 0 ? maxSpeedKmh : SPEED_BAR_MAX_KMH;
+  const resolvedMax =
+    typeof maxSpeedOrRoadMode === 'number'
+      ? maxSpeedOrRoadMode
+      : getRoadModeMaxKmh(maxSpeedOrRoadMode);
+  const safeMax =
+    Number.isFinite(resolvedMax) && resolvedMax > 0
+      ? resolvedMax
+      : getRoadModeMaxKmh(DEFAULT_ROAD_MODE);
   return clamp(safeSpeed, 0, safeMax) / safeMax;
 }
 
@@ -462,7 +502,6 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const STORAGE_KEY = 'speedchk_settings_v1';
   const ONBOARDING_STORAGE_KEY = 'speedchk_onboarding_done_v1';
   const ONBOARDING_MIN_SPEED = 0;
-  const ONBOARDING_MAX_SPEED = 100;
   const ONBOARDING_INITIAL_SPEED = 32;
   const EMA_ALPHA = 0.4;
   const GPS_STALE_MS = 5000;
@@ -753,7 +792,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   }
 
   /**
-   * Smooth exponential-damping animator for the 0-120 km/h horizontal line.
+   * Smooth exponential-damping animator for the road-mode horizontal line.
    * Dynamically parts/softens the line behind the center digits when overlapping.
    */
   class LevelAnimator {
@@ -882,6 +921,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const onboardingGauge = document.getElementById('onboarding-gauge');
     const onboardingModeSummary = document.getElementById('onboarding-mode-summary');
     const onboardingSlider = document.getElementById('onboarding-slider');
+    const onboardingSliderScale = document.getElementById('onboarding-slider-scale');
     const onboardingSpeedBadge = document.getElementById('onboarding-speed-badge');
     const onboardingStartButton = document.getElementById('onboarding-start-button');
     const onboardingDemoButton = document.getElementById('onboarding-demo-button');
@@ -1022,22 +1062,37 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     }
 
-    function buildHorizonScales() {
+    let builtHorizonRoadMode = null;
+
+    function buildHorizonScales(roadMode = settings.roadMode, { force = false } = {}) {
+      const activeMode = normalizeRoadMode(roadMode);
+      if (!force && builtHorizonRoadMode === activeMode) {
+        return;
+      }
+      builtHorizonRoadMode = activeMode;
+
+      const modeConfig = getRoadModeConfig(activeMode);
+      const ticks = getRoadModeScaleTicks(activeMode);
+      if (speedHorizon) {
+        speedHorizon.dataset.roadMode = modeConfig.id;
+        speedHorizon.dataset.maxKmh = String(modeConfig.maxKmh);
+      }
+
       const containers = [horizonScaleLeft, horizonScaleRight].filter(Boolean);
       containers.forEach((container) => {
         container.textContent = '';
-        for (let speed = 0; speed <= SPEED_BAR_MAX_KMH; speed += 10) {
-          const isMajor = speed % 20 === 0;
+        ticks.forEach(({ speed, isMajor, ratio }) => {
           const tick = document.createElement('div');
           tick.className = `horizon-tick ${
             isMajor ? 'horizon-tick--major' : 'horizon-tick--minor'
           }`;
+          tick.dataset.speed = String(speed);
           if (speed === 0) {
             tick.classList.add('horizon-tick--edge-bottom');
-          } else if (speed === SPEED_BAR_MAX_KMH) {
+          } else if (speed === modeConfig.maxKmh) {
             tick.classList.add('horizon-tick--edge-top');
           }
-          tick.style.bottom = `${(speed / SPEED_BAR_MAX_KMH) * 100}%`;
+          tick.style.bottom = `${Number((ratio * 100).toFixed(4))}%`;
 
           const mark = document.createElement('span');
           mark.className = 'horizon-tick-mark';
@@ -1051,7 +1106,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           }
 
           container.appendChild(tick);
-        }
+        });
       });
     }
 
@@ -1077,11 +1132,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const GAUGE_MARKER_INNER_R = 110;
     const GAUGE_MARKER_OUTER_R = 148;
     const gaugeTickEntries = [];
+    let builtOnboardingRoadMode = null;
 
-    function speedToGaugeAngle(speedKmh) {
-      const ratio =
-        clamp(speedKmh, ONBOARDING_MIN_SPEED, ONBOARDING_MAX_SPEED) /
-        ONBOARDING_MAX_SPEED;
+    function speedToGaugeAngle(speedKmh, maxSpeedKmh = getRoadModeMaxKmh(settings.roadMode)) {
+      const safeMax =
+        Number.isFinite(maxSpeedKmh) && maxSpeedKmh > 0
+          ? maxSpeedKmh
+          : getRoadModeMaxKmh(DEFAULT_ROAD_MODE);
+      const ratio = clamp(speedKmh, ONBOARDING_MIN_SPEED, safeMax) / safeMax;
       return Math.PI * (1 - ratio);
     }
 
@@ -1092,17 +1150,40 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       };
     }
 
-    function buildOnboardingGauge() {
+    function buildOnboardingSliderScale(roadMode = settings.roadMode) {
+      if (!onboardingSliderScale) return;
+      const majorTicks = getRoadModeMajorTicks(roadMode);
+      onboardingSliderScale.textContent = '';
+      majorTicks.forEach((speed, index) => {
+        const span = document.createElement('span');
+        span.textContent =
+          index === majorTicks.length - 1 ? `${speed} km/h` : String(speed);
+        onboardingSliderScale.appendChild(span);
+      });
+    }
+
+    function buildOnboardingGauge(roadMode = settings.roadMode, { force = false } = {}) {
+      const activeMode = normalizeRoadMode(roadMode);
+      if (!force && builtOnboardingRoadMode === activeMode) {
+        return;
+      }
+      builtOnboardingRoadMode = activeMode;
+
+      const modeConfig = getRoadModeConfig(activeMode);
+      const maxSpeedKmh = modeConfig.maxKmh;
+
+      buildOnboardingSliderScale(activeMode);
+
       if (!gaugeTicksGroup || !gaugeLabelsGroup) return;
 
       gaugeTicksGroup.textContent = '';
       gaugeLabelsGroup.textContent = '';
       gaugeTickEntries.length = 0;
 
-      for (let speed = ONBOARDING_MIN_SPEED; speed <= ONBOARDING_MAX_SPEED; speed += 1) {
-        const angle = speedToGaugeAngle(speed);
-        const isMajor = speed % 10 === 0;
-        const isMid = !isMajor && speed % 5 === 0;
+      for (let speed = ONBOARDING_MIN_SPEED; speed <= maxSpeedKmh; speed += 1) {
+        const angle = speedToGaugeAngle(speed, maxSpeedKmh);
+        const isMajor = speed % modeConfig.majorTickStepKmh === 0;
+        const isMid = !isMajor && speed % modeConfig.minorTickStepKmh === 0;
         const innerR = isMajor ? 118 : isMid ? 125 : 130;
         const strokeWidth = isMajor ? '2.4' : isMid ? '1.75' : '1.25';
         const inner = gaugePolarPoint(innerR, angle);
@@ -1115,13 +1196,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         line.setAttribute('y2', outer.y.toFixed(2));
         line.setAttribute('stroke-width', strokeWidth);
         line.setAttribute('stroke-linecap', 'round');
+        line.dataset.speed = String(speed);
+        line.dataset.tick = isMajor ? 'major' : isMid ? 'minor' : 'step';
 
         gaugeTicksGroup.appendChild(line);
         gaugeTickEntries.push({ speed, line });
       }
 
-      [0, 20, 40, 60, 80, 100].forEach((speed) => {
-        const angle = speedToGaugeAngle(speed);
+      getRoadModeMajorTicks(activeMode).forEach((speed) => {
+        const angle = speedToGaugeAngle(speed, maxSpeedKmh);
         const pos = gaugePolarPoint(GAUGE_LABEL_R, angle);
         const label = document.createElementNS(SVG_NS, 'text');
         label.setAttribute('x', pos.x.toFixed(2));
@@ -1137,12 +1220,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       theme,
       customStops,
       roadMode = settings.roadMode,
-      maxSpeedKmh = ONBOARDING_MAX_SPEED
+      maxSpeedKmh = getRoadModeMaxKmh(roadMode)
     ) {
+      const modeMaxKmh = getRoadModeMaxKmh(roadMode);
       const safeMax =
         Number.isFinite(maxSpeedKmh) && maxSpeedKmh > 0
           ? maxSpeedKmh
-          : ONBOARDING_MAX_SPEED;
+          : modeMaxKmh;
       const peakKmh = getRoadModePeakKmh(roadMode);
       const baseStops =
         theme === COLOR_THEMES.ASTRA
@@ -1183,19 +1267,22 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
 
     function updateOnboardingPreview(speedKmh) {
+      const modeConfig = getRoadModeConfig(settings.roadMode);
+      const maxSpeedKmh = modeConfig.maxKmh;
+      buildOnboardingGauge(modeConfig.id);
+
       const speed = clamp(
         Math.round(Number(speedKmh)),
         ONBOARDING_MIN_SPEED,
-        ONBOARDING_MAX_SPEED
+        maxSpeedKmh
       );
       state.onboardingSpeed = speed;
 
-      const modeConfig = getRoadModeConfig(settings.roadMode);
       const color = resolveSpeedColor(
         speed,
         settings.colorTheme,
         settings.colorStops,
-        settings.roadMode
+        modeConfig.id
       );
       if (onboardingScreen) {
         onboardingScreen.style.setProperty('--preview-hue', color.hue.toFixed(1));
@@ -1209,8 +1296,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           buildThemeGradient(
             settings.colorTheme,
             settings.colorStops,
-            settings.roadMode,
-            ONBOARDING_MAX_SPEED
+            modeConfig.id,
+            maxSpeedKmh
           )
         );
       }
@@ -1222,7 +1309,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (onboardingGauge) {
         onboardingGauge.setAttribute(
           'aria-label',
-          `速度に応じた色の変化を示す半円スピードメーター（${modeConfig.label}・ピーク ${modeConfig.peakKmh} km/h）`
+          `速度に応じた色の変化を示す半円スピードメーター（${modeConfig.label}・${ONBOARDING_MIN_SPEED}から${maxSpeedKmh} km/h）`
         );
       }
 
@@ -1231,13 +1318,13 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           entry.speed,
           settings.colorTheme,
           settings.colorStops,
-          settings.roadMode
+          modeConfig.id
         );
         entry.line.setAttribute('stroke', tickColor.css);
         entry.line.setAttribute('opacity', entry.speed <= speed ? '1' : '0.26');
       });
 
-      const angle = speedToGaugeAngle(speed);
+      const angle = speedToGaugeAngle(speed, maxSpeedKmh);
       const markerInner = gaugePolarPoint(GAUGE_MARKER_INNER_R, angle);
       const markerOuter = gaugePolarPoint(GAUGE_MARKER_OUTER_R, angle);
 
@@ -1279,10 +1366,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       if (onboardingSlider) {
         onboardingSlider.min = String(ONBOARDING_MIN_SPEED);
-        onboardingSlider.max = String(ONBOARDING_MAX_SPEED);
+        onboardingSlider.max = String(maxSpeedKmh);
         onboardingSlider.value = String(speed);
+        onboardingSlider.setAttribute(
+          'aria-label',
+          `プレビュー速度 (${ONBOARDING_MIN_SPEED}から${maxSpeedKmh} km/h)`
+        );
         onboardingSlider.setAttribute('aria-valuemin', String(ONBOARDING_MIN_SPEED));
-        onboardingSlider.setAttribute('aria-valuemax', String(ONBOARDING_MAX_SPEED));
+        onboardingSlider.setAttribute('aria-valuemax', String(maxSpeedKmh));
         onboardingSlider.setAttribute('aria-valuenow', String(speed));
         onboardingSlider.setAttribute('aria-valuetext', `${speed} km/h`);
       }
@@ -1421,14 +1512,15 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
       speedReadout.classList.toggle('hidden', !settings.showSpeed);
 
+      const levelRatio = speedToLevelRatio(speedKmh, settings.roadMode);
       if (speedHorizon) {
         speedHorizon.classList.toggle('hidden', !settings.showHorizon);
       }
       if (settings.showHorizon) {
-        levelAnimator.setTarget(speedToLevelRatio(speedKmh), { fast: fastLevel });
+        levelAnimator.setTarget(levelRatio, { fast: fastLevel });
         levelAnimator.refreshOverlap();
       } else {
-        levelAnimator.reset(speedToLevelRatio(speedKmh));
+        levelAnimator.reset(levelRatio);
       }
     }
 
@@ -1512,6 +1604,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           activeMode === ROAD_MODES.HIGHWAY ? 'true' : 'false'
         );
       }
+      buildHorizonScales(activeMode);
+      buildOnboardingGauge(activeMode);
       updateCustomStopConversionLabels();
     }
 
@@ -2007,7 +2101,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     });
 
     demoSlider.addEventListener('input', () => {
-      state.demoSpeed = clamp(Number(demoSlider.value), 0, 120);
+      state.demoSpeed = clamp(Number(demoSlider.value), 0, DEMO_MAX_SPEED_KMH);
       demoSpeedLabel.textContent = `${Math.round(state.demoSpeed)} km/h`;
       if (state.demoMode) {
         refreshDisplay();
@@ -2041,16 +2135,17 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       settings.colorStops = cloneDefaultStops();
       state.demoSpeed = 0;
       saveSettings(settings);
-      updateOnboardingPreview(state.onboardingSpeed);
 
       if (state.demoOnly) {
         syncSettingsControls();
+        updateOnboardingPreview(state.onboardingSpeed);
         exitDemoMode();
         return;
       }
 
       state.demoMode = false;
       syncSettingsControls();
+      updateOnboardingPreview(state.onboardingSpeed);
       updateDemoBarClearance();
       checkGpsStaleness();
       refreshDisplay();
@@ -2081,8 +2176,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       });
     }
 
-    buildHorizonScales();
-    buildOnboardingGauge();
+    buildHorizonScales(settings.roadMode, { force: true });
+    buildOnboardingGauge(settings.roadMode, { force: true });
     updateOnboardingPreview(ONBOARDING_INITIAL_SPEED);
     if (state.onboardingDone) {
       showStartScreen();
@@ -2104,6 +2199,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     SPEED_BAR_MAX_KMH,
+    DEMO_MAX_SPEED_KMH,
     BASE_COLOR_PEAK_KMH,
     ROAD_MODES,
     DEFAULT_ROAD_MODE,
@@ -2115,6 +2211,9 @@ if (typeof module !== 'undefined' && module.exports) {
     normalizeRoadMode,
     getRoadModeConfig,
     getRoadModePeakKmh,
+    getRoadModeMaxKmh,
+    getRoadModeMajorTicks,
+    getRoadModeScaleTicks,
     scaleStopsToPeak,
     normalizeColorStops,
     hasCustomColorStops,

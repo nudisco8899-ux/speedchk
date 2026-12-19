@@ -16,7 +16,7 @@
 <body>
   <!-- Main full-screen color canvas -->
   <main id="color-screen" class="color-screen" role="main" aria-label="速度カラー表示">
-    <!-- Horizontal speed level indicator (0-120 km/h) -->
+    <!-- Horizontal speed level indicator (road-mode scale) -->
     <div id="speed-horizon" class="speed-horizon hidden" aria-hidden="true">
       <div id="horizon-upper" class="horizon-upper"></div>
       <div id="horizon-lower" class="horizon-lower"></div>
@@ -94,7 +94,7 @@
             class="speed-gauge"
             viewBox="0 0 360 222"
             role="img"
-            aria-label="速度に応じた色の変化を示す半円スピードメーター"
+            aria-label="速度に応じた色の変化を示す半円スピードメーター（一般道・0から60 km/h）"
           >
             <defs>
               <radialGradient id="gauge-ambient-grad" cx="50%" cy="82%" r="62%">
@@ -175,22 +175,23 @@
             class="onboarding-slider"
             type="range"
             min="0"
-            max="100"
+            max="60"
             step="1"
             value="32"
-            aria-label="プレビュー速度 (0から100 km/h)"
+            aria-label="プレビュー速度 (0から60 km/h)"
             aria-valuemin="0"
-            aria-valuemax="100"
+            aria-valuemax="60"
             aria-valuenow="32"
             aria-valuetext="32 km/h"
           >
-          <div class="onboarding-slider-scale" aria-hidden="true">
+          <div id="onboarding-slider-scale" class="onboarding-slider-scale" aria-hidden="true">
             <span>0</span>
+            <span>10</span>
             <span>20</span>
+            <span>30</span>
             <span>40</span>
-            <span>60</span>
-            <span>80</span>
-            <span>100 km/h</span>
+            <span>50</span>
+            <span>60 km/h</span>
           </div>
         </div>
       </div>

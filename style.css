@@ -50,7 +50,7 @@ body {
   pointer-events: none;
 }
 
-/* Horizontal speed level bar (0-120 km/h) */
+/* Horizontal speed level bar (road-mode scale) */
 .speed-horizon {
   --level-ratio: 0;
   --level-pos: calc(var(--level-ratio, 0) * 100%);
@@ -281,11 +281,10 @@ body {
   --slider-gradient: linear-gradient(
     90deg,
     #172554 0%,
-    #0d9488 15%,
-    #5eead4 30%,
-    #e9c46a 45%,
-    #f4845f 52.5%,
-    #e63956 60%,
+    #0d9488 25%,
+    #5eead4 50%,
+    #e9c46a 75%,
+    #f4845f 87.5%,
     #e63956 100%
   );
   position: fixed;
