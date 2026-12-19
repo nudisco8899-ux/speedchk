@@ -275,16 +275,17 @@ body {
 
 /* First-launch & guide onboarding screen */
 .onboarding-screen {
-  --preview-hue: 164;
-  --preview-color: rgb(113, 229, 198);
-  --preview-glow: rgba(113, 229, 198, 0.2);
+  --preview-hue: 196.7;
+  --preview-color: rgb(19, 81, 105);
+  --preview-glow: rgba(19, 81, 105, 0.2);
   --slider-gradient: linear-gradient(
     90deg,
     #172554 0%,
-    #0d9488 25%,
-    #5eead4 50%,
+    #172554 50%,
+    #0d9488 58.3%,
+    #5eead4 66.7%,
     #e9c46a 75%,
-    #f4845f 87.5%,
+    #f4845f 83.3%,
     #e63956 100%
   );
   position: fixed;

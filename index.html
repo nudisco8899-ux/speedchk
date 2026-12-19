@@ -98,8 +98,8 @@
           >
             <defs>
               <radialGradient id="gauge-ambient-grad" cx="50%" cy="82%" r="62%">
-                <stop id="gauge-glow-stop" offset="0%" stop-color="rgb(113, 229, 198)" stop-opacity="0.28" />
-                <stop id="gauge-glow-stop-mid" offset="68%" stop-color="rgb(113, 229, 198)" stop-opacity="0.05" />
+                <stop id="gauge-glow-stop" offset="0%" stop-color="rgb(19, 81, 105)" stop-opacity="0.28" />
+                <stop id="gauge-glow-stop-mid" offset="68%" stop-color="rgb(19, 81, 105)" stop-opacity="0.05" />
                 <stop offset="100%" stop-color="#000000" stop-opacity="0" />
               </radialGradient>
             </defs>
@@ -129,7 +129,7 @@
                 y1="74"
                 x2="180"
                 y2="38"
-                stroke="rgb(113, 229, 198)"
+                stroke="rgb(19, 81, 105)"
                 stroke-width="9"
                 stroke-linecap="round"
                 opacity="0.42"
@@ -150,19 +150,19 @@
                 cy="38"
                 r="5.2"
                 fill="#ffffff"
-                stroke="rgb(113, 229, 198)"
+                stroke="rgb(19, 81, 105)"
                 stroke-width="2.5"
               />
             </g>
 
             <text id="gauge-speed-value" class="gauge-speed-value" x="180" y="156" text-anchor="middle">32</text>
             <text class="gauge-speed-unit" x="180" y="182" text-anchor="middle">km/h</text>
-            <rect id="gauge-color-bar" x="148" y="196" width="64" height="5" rx="2.5" fill="rgb(113, 229, 198)" />
+            <rect id="gauge-color-bar" x="148" y="196" width="64" height="5" rx="2.5" fill="rgb(19, 81, 105)" />
           </svg>
         </div>
 
         <p id="onboarding-mode-summary" class="onboarding-mode-summary" aria-live="polite">
-          一般道・ピーク 60 km/h
+          一般道・色変化 30〜60 km/h
         </p>
 
         <div class="onboarding-slider-block">
@@ -214,7 +214,7 @@
             <path d="M10 13l3.2-3.6" />
             <path d="M3 16.5h14" />
           </svg>
-          <span>速度に合わせて画面の色と横線が変化します</span>
+          <span>色は一般道 30〜60 km/h・高速 60〜100 km/h で変化します</span>
         </li>
         <li class="onboarding-note">
           <svg
@@ -337,10 +337,10 @@
     </div>
 
     <div class="settings-body">
-      <!-- Road mode (color peak) -->
+      <!-- Road mode (color transition range) -->
       <div class="setting-group">
         <div class="setting-row">
-          <span id="road-mode-label" class="setting-label">道路モード（ピーク色）</span>
+          <span id="road-mode-label" class="setting-label">道路モード（色の変化）</span>
         </div>
         <div
           id="road-mode-group"
@@ -356,7 +356,7 @@
             data-road-mode="normal"
           >
             <span class="road-mode-name">一般道</span>
-            <span class="road-mode-peak">60 km/h</span>
+            <span class="road-mode-peak">30〜60 km/h</span>
           </button>
           <button
             id="road-highway"
@@ -366,7 +366,7 @@
             data-road-mode="highway"
           >
             <span class="road-mode-name">高速道路</span>
-            <span class="road-mode-peak">100 km/h</span>
+            <span class="road-mode-peak">60〜100 km/h</span>
           </button>
         </div>
       </div>
@@ -472,7 +472,7 @@
           <span class="setting-label">色の停止点 (基準値 → 色相 0–360)</span>
         </div>
         <p id="color-stops-note" class="setting-note">
-          入力値は基準値のまま保存し、最大停止点（80）が一般道のピーク 60 km/h になるよう比例換算して適用します。
+          入力値は基準値のまま保存し、0〜最大停止点（80）を一般道の 30〜60 km/h に比例換算して適用します。
         </p>
         <div id="color-stops-list" class="color-stops-list"></div>
         <button id="add-stop-button" class="secondary-button" type="button">+ 停止点を追加</button>

@@ -15,18 +15,22 @@ const ROAD_MODE_CONFIG = Object.freeze({
   [ROAD_MODES.NORMAL]: Object.freeze({
     id: ROAD_MODES.NORMAL,
     label: '一般道',
+    colorStartKmh: 30,
     peakKmh: 60,
     maxKmh: 60,
     majorTickStepKmh: 10,
     minorTickStepKmh: 5,
+    presetStopSpeeds: Object.freeze([30, 35, 40, 45, 50, 60]),
   }),
   [ROAD_MODES.HIGHWAY]: Object.freeze({
     id: ROAD_MODES.HIGHWAY,
     label: '高速道路',
+    colorStartKmh: 60,
     peakKmh: 100,
     maxKmh: 100,
     majorTickStepKmh: 20,
     minorTickStepKmh: 10,
+    presetStopSpeeds: Object.freeze([60, 70, 80, 90, 95, 100]),
   }),
 });
 
@@ -79,6 +83,10 @@ function getRoadModeConfig(roadMode) {
   return ROAD_MODE_CONFIG[normalizeRoadMode(roadMode)];
 }
 
+function getRoadModeColorStartKmh(roadMode) {
+  return getRoadModeConfig(roadMode).colorStartKmh;
+}
+
 function getRoadModePeakKmh(roadMode) {
   return getRoadModeConfig(roadMode).peakKmh;
 }
@@ -109,24 +117,79 @@ function getRoadModeScaleTicks(roadMode) {
   return ticks;
 }
 
-function scaleStopsToPeak(stops, peakKmh) {
+function scaleStopsToRange(stops, startKmh, peakKmh) {
   if (!Array.isArray(stops) || stops.length === 0) {
     return [];
   }
   const maxSpeed = stops[stops.length - 1].speed;
   if (
+    !Number.isFinite(startKmh) ||
     !Number.isFinite(peakKmh) ||
-    peakKmh <= 0 ||
+    peakKmh < startKmh ||
     !Number.isFinite(maxSpeed) ||
     maxSpeed <= 0
   ) {
     return stops.map((stop) => ({ ...stop }));
   }
-  const scale = peakKmh / maxSpeed;
+  const span = peakKmh - startKmh;
   return stops.map((stop) => ({
     ...stop,
-    speed: stop.speed * scale,
+    speed: startKmh + (stop.speed / maxSpeed) * span,
   }));
+}
+
+function scaleStopsToPeak(stops, peakKmh, startKmh = 0) {
+  return scaleStopsToRange(stops, startKmh, peakKmh);
+}
+
+function convertCustomStopSpeed(
+  baseSpeed,
+  maxStopSpeed,
+  roadMode = DEFAULT_ROAD_MODE
+) {
+  const modeConfig = getRoadModeConfig(roadMode);
+  const safeBase = Number.isFinite(baseSpeed) ? Math.max(0, baseSpeed) : 0;
+  if (!Number.isFinite(maxStopSpeed) || maxStopSpeed <= 0) {
+    return safeBase;
+  }
+  const span = modeConfig.peakKmh - modeConfig.colorStartKmh;
+  return modeConfig.colorStartKmh + (safeBase / maxStopSpeed) * span;
+}
+
+function getRoadModeColorStops(
+  theme = DEFAULT_COLOR_THEME,
+  customStops = DEFAULT_COLOR_STOPS,
+  roadMode = DEFAULT_ROAD_MODE
+) {
+  const modeConfig = getRoadModeConfig(roadMode);
+
+  if (theme === COLOR_THEMES.CUSTOM) {
+    const normalized = normalizeColorStops(customStops);
+    return scaleStopsToRange(
+      normalized,
+      modeConfig.colorStartKmh,
+      modeConfig.peakKmh
+    );
+  }
+
+  const baseStops =
+    theme === COLOR_THEMES.ASTRA ? ASTRA_COLOR_STOPS : DEFAULT_COLOR_STOPS;
+  const presetSpeeds = modeConfig.presetStopSpeeds;
+  if (
+    Array.isArray(presetSpeeds) &&
+    presetSpeeds.length === baseStops.length
+  ) {
+    return baseStops.map((stop, index) => ({
+      ...stop,
+      speed: presetSpeeds[index],
+    }));
+  }
+
+  return scaleStopsToRange(
+    baseStops,
+    modeConfig.colorStartKmh,
+    modeConfig.peakKmh
+  );
 }
 
 function formatScaledSpeed(speedKmh) {
@@ -340,7 +403,7 @@ function computeRgbForSpeed(speedKmh, rgbStops = ASTRA_COLOR_STOPS) {
 
 /**
  * Resolves the speed color for the active theme ('astra' | 'classic' | 'custom')
- * and road mode ('normal' -> 60 km/h peak, 'highway' -> 100 km/h peak).
+ * and road mode ('normal' -> 30-60 km/h, 'highway' -> 60-100 km/h).
  * Used identically across GPS, demo mode, and onboarding preview.
  */
 function resolveSpeedColor(
@@ -349,11 +412,10 @@ function resolveSpeedColor(
   customStops = DEFAULT_COLOR_STOPS,
   roadMode = DEFAULT_ROAD_MODE
 ) {
-  const peakKmh = getRoadModePeakKmh(roadMode);
+  const activeStops = getRoadModeColorStops(theme, customStops, roadMode);
 
   if (theme === COLOR_THEMES.ASTRA) {
-    const scaledStops = scaleStopsToPeak(ASTRA_COLOR_STOPS, peakKmh);
-    const rgb = computeRgbForSpeed(speedKmh, scaledStops);
+    const rgb = computeRgbForSpeed(speedKmh, activeStops);
     const hsl = rgbToHsl(rgb.r, rgb.g, rgb.b);
     return {
       mode: 'rgb',
@@ -367,12 +429,7 @@ function resolveSpeedColor(
     };
   }
 
-  const baseStops =
-    theme === COLOR_THEMES.CUSTOM
-      ? normalizeColorStops(customStops)
-      : DEFAULT_COLOR_STOPS;
-  const scaledStops = scaleStopsToPeak(baseStops, peakKmh);
-  const hslColor = speedToColor(speedKmh, scaledStops);
+  const hslColor = speedToColor(speedKmh, activeStops);
   const rgb = hslToRgb(hslColor.hue, hslColor.saturation, hslColor.lightness);
   return {
     mode: 'hsl',
@@ -1227,21 +1284,14 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         Number.isFinite(maxSpeedKmh) && maxSpeedKmh > 0
           ? maxSpeedKmh
           : modeMaxKmh;
-      const peakKmh = getRoadModePeakKmh(roadMode);
-      const baseStops =
-        theme === COLOR_THEMES.ASTRA
-          ? ASTRA_COLOR_STOPS
-          : theme === COLOR_THEMES.CUSTOM
-            ? normalizeColorStops(customStops)
-            : DEFAULT_COLOR_STOPS;
-      const scaledStops = scaleStopsToPeak(baseStops, peakKmh);
+      const activeStops = getRoadModeColorStops(theme, customStops, roadMode);
 
       const speedSet = [];
       for (let speed = ONBOARDING_MIN_SPEED; speed <= safeMax; speed += 5) {
         speedSet.push(speed);
       }
       speedSet.push(safeMax);
-      scaledStops.forEach((stop) => {
+      activeStops.forEach((stop) => {
         if (stop.speed >= ONBOARDING_MIN_SPEED && stop.speed <= safeMax) {
           speedSet.push(stop.speed);
         }
@@ -1303,7 +1353,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
 
       if (onboardingModeSummary) {
-        onboardingModeSummary.textContent = `${modeConfig.label}・ピーク ${modeConfig.peakKmh} km/h`;
+        onboardingModeSummary.textContent = `${modeConfig.label}・色変化 ${modeConfig.colorStartKmh}〜${modeConfig.peakKmh} km/h`;
       }
 
       if (onboardingGauge) {
@@ -1568,7 +1618,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
 
       if (colorStopsNote) {
         if (maxStopSpeed > 0) {
-          colorStopsNote.textContent = `入力値は基準値のまま保存し、最大停止点（${formatScaledSpeed(maxStopSpeed)}）が${modeConfig.label}のピーク ${modeConfig.peakKmh} km/h になるよう比例換算して適用します。`;
+          colorStopsNote.textContent = `入力値は基準値のまま保存し、0〜最大停止点（${formatScaledSpeed(maxStopSpeed)}）を${modeConfig.label}の ${modeConfig.colorStartKmh}〜${modeConfig.peakKmh} km/h に比例換算して適用します。`;
         } else {
           colorStopsNote.textContent =
             '入力値は基準値のまま保存します（最大停止点が 0 のため換算されません）。';
@@ -1583,8 +1633,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         const baseVal = Number.isFinite(Number(stop.speed))
           ? Math.max(0, Number(stop.speed))
           : 0;
-        const converted =
-          maxStopSpeed > 0 ? (baseVal * modeConfig.peakKmh) / maxStopSpeed : 0;
+        const converted = convertCustomStopSpeed(
+          baseVal,
+          maxStopSpeed,
+          modeConfig.id
+        );
         el.textContent = `基準 ${formatScaledSpeed(baseVal)} → 換算 ${formatScaledSpeed(converted)} km/h`;
       });
     }
@@ -2210,11 +2263,15 @@ if (typeof module !== 'undefined' && module.exports) {
     DEFAULT_COLOR_STOPS,
     normalizeRoadMode,
     getRoadModeConfig,
+    getRoadModeColorStartKmh,
     getRoadModePeakKmh,
     getRoadModeMaxKmh,
     getRoadModeMajorTicks,
     getRoadModeScaleTicks,
+    scaleStopsToRange,
     scaleStopsToPeak,
+    convertCustomStopSpeed,
+    getRoadModeColorStops,
     normalizeColorStops,
     hasCustomColorStops,
     normalizeColorTheme,
