@@ -983,6 +983,31 @@ body {
   gap: 8px;
 }
 
+.road-mode-selector--three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.road-mode-selector--three .road-mode-name {
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.road-mode-selector--three .road-mode-peak {
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.synth-options {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.synth-options.hidden {
+  display: none;
+}
+
 .road-mode-option {
   display: flex;
   flex-direction: column;

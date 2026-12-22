@@ -406,6 +406,90 @@
         </label>
       </div>
 
+      <!-- Over-threshold chime -->
+      <div class="setting-group">
+        <div class="setting-row">
+          <label for="chime-toggle" class="setting-label">超過チャイム（<span id="chime-threshold-label">60</span> km/h）</label>
+          <label class="switch">
+            <input id="chime-toggle" type="checkbox" checked>
+            <span class="switch-track"></span>
+          </label>
+        </div>
+        <button id="chime-test-button" class="secondary-button" type="button">♪ 試聴</button>
+      </div>
+
+      <!-- Synth mode -->
+      <div class="setting-group">
+        <div class="setting-row">
+          <span id="synth-mode-label" class="setting-label">シンセモード</span>
+        </div>
+        <div
+          id="synth-mode-group"
+          class="road-mode-selector road-mode-selector--three"
+          role="group"
+          aria-labelledby="synth-mode-label"
+        >
+          <button class="road-mode-option" type="button" aria-pressed="true" data-synth-mode="off">
+            <span class="road-mode-name">OFF</span>
+          </button>
+          <button class="road-mode-option" type="button" aria-pressed="false" data-synth-mode="filter">
+            <span class="road-mode-name">フィルター</span>
+            <span id="synth-filter-hint" class="road-mode-peak">近づくと開く</span>
+          </button>
+          <button class="road-mode-option" type="button" aria-pressed="false" data-synth-mode="lfo">
+            <span class="road-mode-name">LFO</span>
+            <span id="synth-lfo-hint" class="road-mode-peak">近づくと速く</span>
+          </button>
+        </div>
+
+        <div id="synth-options" class="synth-options hidden">
+          <div class="setting-row">
+            <label for="synth-reverse-toggle" class="setting-label">逆にする</label>
+            <label class="switch">
+              <input id="synth-reverse-toggle" type="checkbox">
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
+          <div class="setting-row">
+            <span id="synth-preset-label" class="setting-label">音色</span>
+          </div>
+          <div
+            id="synth-preset-group"
+            class="road-mode-selector road-mode-selector--three"
+            role="group"
+            aria-labelledby="synth-preset-label"
+          >
+            <button class="road-mode-option" type="button" aria-pressed="true" data-synth-preset="strings">
+              <span class="road-mode-name">ストリングス</span>
+              <span class="road-mode-peak">暖かい和音</span>
+            </button>
+            <button class="road-mode-option" type="button" aria-pressed="false" data-synth-preset="glass">
+              <span class="road-mode-name">グラス</span>
+              <span class="road-mode-peak">透明な響き</span>
+            </button>
+            <button class="road-mode-option" type="button" aria-pressed="false" data-synth-preset="lead">
+              <span class="road-mode-name">リード</span>
+              <span class="road-mode-peak">単音・クセ強め</span>
+            </button>
+          </div>
+
+          <div class="setting-row">
+            <label for="synth-volume-slider" class="setting-label">シンセ音量</label>
+            <span id="synth-volume-value" class="setting-value">35%</span>
+          </div>
+          <input
+            id="synth-volume-slider"
+            class="slider"
+            type="range"
+            min="0"
+            max="1"
+            step="0.01"
+            value="0.35"
+          >
+        </div>
+      </div>
+
       <!-- Demo mode -->
       <div class="setting-group setting-row">
         <label for="demo-mode-toggle" class="setting-label">デモモード (GPS無視)</label>
