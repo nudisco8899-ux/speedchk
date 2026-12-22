@@ -565,12 +565,80 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   const COLOR_FADE_MS = 1200;
   const SETTINGS_AUTO_HIDE_MS = 5000;
   const MAX_DIMMER = 0.85;
+  const CHIME_HYSTERESIS_KMH = 5;
+  const CHIME_COOLDOWN_MS = 30000;
+  const CHIME_DEMO_COOLDOWN_MS = 3000;
+  const CHIME_VOLUME = 0.3;
+  const SYNTH_LFO_MIN_HZ = 0.5;
+  const SYNTH_LFO_MAX_HZ = 8;
+  const SYNTH_TREMOLO_DEPTH = 0.55;
+  const SYNTH_LFO_FILTER_CENTS = 700;
+  const SYNTH_OFF_HYSTERESIS_KMH = 3;
+  const SYNTH_PEAK_HYSTERESIS_KMH = 2;
+  const SYNTH_MODES = Object.freeze({ OFF: 'off', FILTER: 'filter', LFO: 'lfo' });
+  const SYNTH_PRESETS = Object.freeze({
+    // Warm string pad: A3-E4-A4, two detuned saws per note
+    strings: {
+      notes: [220, 329.63, 440],
+      layers: [
+        { type: 'sawtooth', detuneCents: -7, level: 0.09 },
+        { type: 'sawtooth', detuneCents: 7, level: 0.09 },
+      ],
+      q: 1.5,
+      minCutoff: 250,
+      maxCutoff: 5000,
+      lfoCutoff: 1400,
+    },
+    // Airy glass pad: A4-E5, triangle + octave sine + a touch of saw
+    glass: {
+      notes: [440, 659.25],
+      layers: [
+        { type: 'triangle', detuneCents: 0, level: 0.16 },
+        { type: 'sine', detuneCents: 1200, level: 0.07 },
+        { type: 'sawtooth', detuneCents: 5, level: 0.04 },
+      ],
+      q: 1,
+      minCutoff: 500,
+      maxCutoff: 8000,
+      lfoCutoff: 2500,
+    },
+    // Soft analog-style lead: single A4, square + saw, resonant filter
+    lead: {
+      notes: [440],
+      layers: [
+        { type: 'square', detuneCents: 0, level: 0.12 },
+        { type: 'sawtooth', detuneCents: 9, level: 0.1 },
+      ],
+      q: 7,
+      minCutoff: 300,
+      maxCutoff: 4500,
+      lfoCutoff: 1200,
+    },
+  });
+  const DEFAULT_SYNTH_PRESET = 'strings';
+
+  function normalizeSynthMode(mode) {
+    return mode === SYNTH_MODES.FILTER || mode === SYNTH_MODES.LFO
+      ? mode
+      : SYNTH_MODES.OFF;
+  }
+
+  function normalizeSynthPreset(preset) {
+    return Object.prototype.hasOwnProperty.call(SYNTH_PRESETS, preset)
+      ? preset
+      : DEFAULT_SYNTH_PRESET;
+  }
 
   const DEFAULT_SETTINGS = {
     roadMode: DEFAULT_ROAD_MODE,
     dimmer: 0,
     showSpeed: true,
     showHorizon: true,
+    chimeEnabled: true,
+    synthMode: SYNTH_MODES.OFF,
+    synthReverse: false,
+    synthPreset: DEFAULT_SYNTH_PRESET,
+    synthVolume: 0.35,
     colorTheme: DEFAULT_COLOR_THEME,
     colorStops: cloneDefaultStops(),
   };
@@ -584,6 +652,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           dimmer: DEFAULT_SETTINGS.dimmer,
           showSpeed: DEFAULT_SETTINGS.showSpeed,
           showHorizon: DEFAULT_SETTINGS.showHorizon,
+          chimeEnabled: DEFAULT_SETTINGS.chimeEnabled,
+          synthMode: DEFAULT_SETTINGS.synthMode,
+          synthReverse: DEFAULT_SETTINGS.synthReverse,
+          synthPreset: DEFAULT_SETTINGS.synthPreset,
+          synthVolume: DEFAULT_SETTINGS.synthVolume,
           colorTheme: DEFAULT_SETTINGS.colorTheme,
           colorStops: cloneDefaultStops(),
         };
@@ -604,6 +677,19 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           typeof parsed.showHorizon === 'boolean'
             ? parsed.showHorizon
             : DEFAULT_SETTINGS.showHorizon,
+        chimeEnabled:
+          typeof parsed.chimeEnabled === 'boolean'
+            ? parsed.chimeEnabled
+            : DEFAULT_SETTINGS.chimeEnabled,
+        synthMode: normalizeSynthMode(parsed.synthMode),
+        synthReverse:
+          typeof parsed.synthReverse === 'boolean'
+            ? parsed.synthReverse
+            : DEFAULT_SETTINGS.synthReverse,
+        synthPreset: normalizeSynthPreset(parsed.synthPreset),
+        synthVolume: Number.isFinite(Number(parsed.synthVolume))
+          ? clamp(Number(parsed.synthVolume), 0, 1)
+          : DEFAULT_SETTINGS.synthVolume,
         colorTheme,
         colorStops,
       };
@@ -613,6 +699,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         dimmer: DEFAULT_SETTINGS.dimmer,
         showSpeed: DEFAULT_SETTINGS.showSpeed,
         showHorizon: DEFAULT_SETTINGS.showHorizon,
+        chimeEnabled: DEFAULT_SETTINGS.chimeEnabled,
+        synthMode: DEFAULT_SETTINGS.synthMode,
+        synthReverse: DEFAULT_SETTINGS.synthReverse,
+        synthPreset: DEFAULT_SETTINGS.synthPreset,
+        synthVolume: DEFAULT_SETTINGS.synthVolume,
         colorTheme: DEFAULT_SETTINGS.colorTheme,
         colorStops: cloneDefaultStops(),
       };
@@ -628,6 +719,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           dimmer: clamp(settings.dimmer, 0, MAX_DIMMER),
           showSpeed: Boolean(settings.showSpeed),
           showHorizon: Boolean(settings.showHorizon),
+          chimeEnabled: Boolean(settings.chimeEnabled),
+          synthMode: normalizeSynthMode(settings.synthMode),
+          synthReverse: Boolean(settings.synthReverse),
+          synthPreset: normalizeSynthPreset(settings.synthPreset),
+          synthVolume: clamp(Number(settings.synthVolume) || 0, 0, 1),
           colorTheme: normalizeColorTheme(settings.colorTheme, settings.colorStops),
           colorStops: settings.colorStops,
         })
@@ -963,6 +1059,270 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     }
   }
 
+  /**
+   * Soft two-note rising chime ("pon-pon") synthesized with Web Audio.
+   * No audio files needed, so it also works offline.
+   */
+  let sharedAudioCtx = null;
+
+  function getSharedAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx) {
+      try {
+        sharedAudioCtx = new AudioCtx();
+      } catch {
+        return null;
+      }
+    }
+    if (
+      sharedAudioCtx.state === 'suspended' &&
+      typeof sharedAudioCtx.resume === 'function'
+    ) {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  }
+
+  function createChimePlayer() {
+    const getContext = getSharedAudioContext;
+
+    function playNote(ac, destination, freq, startAt, durationS) {
+      // Soft attack (25ms) removes clicks; exponential decay sounds natural
+      const env = ac.createGain();
+      env.gain.setValueAtTime(0.0001, startAt);
+      env.gain.exponentialRampToValueAtTime(0.9, startAt + 0.025);
+      env.gain.exponentialRampToValueAtTime(0.0001, startAt + durationS);
+      env.connect(destination);
+
+      // Sine fundamental + faint harmonics for a gentle bell-like tone
+      [[1, 1], [2, 0.18], [3, 0.05]].forEach(([mult, level]) => {
+        const osc = ac.createOscillator();
+        const partialGain = ac.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq * mult, startAt);
+        partialGain.gain.value = level;
+        osc.connect(partialGain);
+        partialGain.connect(env);
+        osc.start(startAt);
+        osc.stop(startAt + durationS + 0.05);
+      });
+    }
+
+    return {
+      // Must be called from a user gesture (tap) so browsers allow audio later
+      unlock() {
+        const ac = getContext();
+        if (!ac) return;
+        try {
+          const src = ac.createBufferSource();
+          src.buffer = ac.createBuffer(1, 1, 22050);
+          src.connect(ac.destination);
+          src.start(0);
+        } catch {
+          // Ignore unlock failures; play() will retry resume
+        }
+      },
+      play() {
+        const ac = getContext();
+        if (!ac) return false;
+        const t0 = ac.currentTime + 0.03;
+        const master = ac.createGain();
+        master.gain.value = CHIME_VOLUME;
+        const lowpass = ac.createBiquadFilter();
+        lowpass.type = 'lowpass';
+        lowpass.frequency.value = 4500;
+        master.connect(lowpass);
+        lowpass.connect(ac.destination);
+        playNote(ac, master, 659.25, t0, 1.1); // E5
+        playNote(ac, master, 880.0, t0 + 0.2, 1.6); // A5
+        return true;
+      },
+    };
+  }
+
+  /**
+   * Continuous synth voice whose filter cutoff or LFO rate follows how close
+   * the speed is to the road-mode threshold (progress 0 -> 1).
+   */
+  class SynthEngine {
+    constructor(getContext) {
+      this.getContext = getContext;
+      this.voice = null;
+      this.teardownTimerId = null;
+    }
+
+    buildVoice(presetId) {
+      const ac = this.getContext();
+      if (!ac) return null;
+      const preset = SYNTH_PRESETS[normalizeSynthPreset(presetId)];
+      const now = ac.currentTime;
+
+      const filter = ac.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.value = preset.q;
+      filter.frequency.setValueAtTime(preset.minCutoff, now);
+
+      const tremolo = ac.createGain();
+      tremolo.gain.value = 1;
+      const out = ac.createGain();
+      out.gain.setValueAtTime(0, now);
+      filter.connect(tremolo);
+      tremolo.connect(out);
+      out.connect(ac.destination);
+
+      const lfo = ac.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(SYNTH_LFO_MIN_HZ, now);
+      const lfoToAmp = ac.createGain();
+      lfoToAmp.gain.value = 0;
+      const lfoToFilter = ac.createGain();
+      lfoToFilter.gain.value = 0;
+      // Smooth the LFO edges so the square "gate" at the peak doesn't click
+      const lfoSmooth = ac.createBiquadFilter();
+      lfoSmooth.type = 'lowpass';
+      lfoSmooth.frequency.value = 70;
+      lfoSmooth.Q.value = 0.7;
+      lfo.connect(lfoSmooth);
+      lfoSmooth.connect(lfoToAmp);
+      lfoToAmp.connect(tremolo.gain);
+      lfo.connect(lfoToFilter);
+      lfoToFilter.connect(filter.detune);
+      lfo.start(now);
+
+      const oscillators = [lfo];
+      preset.notes.forEach((freq) => {
+        preset.layers.forEach((layer) => {
+          const osc = ac.createOscillator();
+          osc.type = layer.type;
+          osc.frequency.setValueAtTime(freq, now);
+          osc.detune.setValueAtTime(layer.detuneCents, now);
+          const level = ac.createGain();
+          level.gain.value = layer.level;
+          osc.connect(level);
+          level.connect(filter);
+          osc.start(now);
+          oscillators.push(osc);
+        });
+      });
+
+      return {
+        presetId: normalizeSynthPreset(presetId),
+        preset,
+        filter,
+        tremolo,
+        out,
+        lfo,
+        lfoToAmp,
+        lfoToFilter,
+        oscillators,
+      };
+    }
+
+    clearTeardownTimer() {
+      if (this.teardownTimerId !== null) {
+        window.clearTimeout(this.teardownTimerId);
+        this.teardownTimerId = null;
+      }
+    }
+
+    teardown() {
+      this.clearTeardownTimer();
+      const voice = this.voice;
+      if (!voice) return;
+      this.voice = null;
+      const ac = this.getContext();
+      const now = ac ? ac.currentTime : 0;
+      try {
+        voice.out.gain.cancelScheduledValues(now);
+        voice.out.gain.setTargetAtTime(0, now, 0.05);
+      } catch {
+        // Ignore scheduling errors on teardown
+      }
+      voice.oscillators.forEach((osc) => {
+        try {
+          osc.stop(now + 0.4);
+        } catch {
+          // Already stopped
+        }
+      });
+      window.setTimeout(() => {
+        try {
+          voice.out.disconnect();
+        } catch {
+          // Already disconnected
+        }
+      }, 700);
+    }
+
+    fadeOut() {
+      const voice = this.voice;
+      if (!voice || !sharedAudioCtx) return;
+      voice.out.gain.setTargetAtTime(0, sharedAudioCtx.currentTime, 0.35);
+      if (this.teardownTimerId === null) {
+        this.teardownTimerId = window.setTimeout(() => {
+          this.teardownTimerId = null;
+          this.teardown();
+        }, 2500);
+      }
+    }
+
+    update({ active, progress, mode, reverse, presetId, volume, atPeak = false }) {
+      if (!active || normalizeSynthMode(mode) === SYNTH_MODES.OFF) {
+        this.fadeOut();
+        return;
+      }
+      this.clearTeardownTimer();
+      if (!this.voice || this.voice.presetId !== normalizeSynthPreset(presetId)) {
+        this.teardown();
+        this.voice = this.buildVoice(presetId);
+      }
+      const voice = this.voice;
+      const ac = this.getContext();
+      if (!voice || !ac) return;
+
+      const now = ac.currentTime;
+      const tc = 0.6;
+      const p = clamp(reverse ? 1 - progress : progress, 0, 1);
+      const { preset } = voice;
+      voice.out.gain.setTargetAtTime(clamp(volume, 0, 1) * 0.5, now, 0.4);
+
+      if (mode === SYNTH_MODES.FILTER) {
+        const cutoff =
+          preset.minCutoff * Math.pow(preset.maxCutoff / preset.minCutoff, p);
+        voice.filter.frequency.setTargetAtTime(cutoff, now, tc);
+        voice.lfoToAmp.gain.setTargetAtTime(0, now, tc);
+        voice.tremolo.gain.setTargetAtTime(1, now, tc);
+        voice.lfoToFilter.gain.setTargetAtTime(0, now, tc);
+      } else {
+        const rate =
+          SYNTH_LFO_MIN_HZ * Math.pow(SYNTH_LFO_MAX_HZ / SYNTH_LFO_MIN_HZ, p);
+        voice.lfo.frequency.setTargetAtTime(rate, now, tc);
+        voice.filter.frequency.setTargetAtTime(preset.lfoCutoff, now, tc);
+        // At the threshold: normal -> choppy "ta-ta-ta" gate, reverse -> sustain
+        const peakStyle = atPeak ? (reverse ? 'sustain' : 'gate') : 'wobble';
+        const lfoType = peakStyle === 'gate' ? 'square' : 'sine';
+        if (voice.lfo.type !== lfoType) {
+          voice.lfo.type = lfoType;
+        }
+        const fast = 0.08;
+        if (peakStyle === 'sustain') {
+          voice.lfoToAmp.gain.setTargetAtTime(0, now, fast);
+          voice.tremolo.gain.setTargetAtTime(1, now, fast);
+          voice.lfoToFilter.gain.setTargetAtTime(0, now, fast);
+        } else if (peakStyle === 'gate') {
+          voice.lfoToAmp.gain.setTargetAtTime(0.5, now, fast);
+          voice.tremolo.gain.setTargetAtTime(0.5, now, fast);
+          voice.lfoToFilter.gain.setTargetAtTime(0, now, fast);
+        } else {
+          voice.lfoToAmp.gain.setTargetAtTime(SYNTH_TREMOLO_DEPTH / 2, now, tc);
+          voice.tremolo.gain.setTargetAtTime(1 - SYNTH_TREMOLO_DEPTH / 2, now, tc);
+          voice.lfoToFilter.gain.setTargetAtTime(SYNTH_LFO_FILTER_CENTS, now, tc);
+        }
+      }
+    }
+  }
+
   function initApp() {
     const colorScreen = document.getElementById('color-screen');
     const speedHorizon = document.getElementById('speed-horizon');
@@ -1018,6 +1378,23 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     const colorStopsList = document.getElementById('color-stops-list');
     const addStopButton = document.getElementById('add-stop-button');
     const resetSettingsButton = document.getElementById('reset-settings-button');
+    const chimeToggle = document.getElementById('chime-toggle');
+    const chimeTestButton = document.getElementById('chime-test-button');
+    const chimeThresholdLabel = document.getElementById('chime-threshold-label');
+    const chimePlayer = createChimePlayer();
+    const synthEngine = new SynthEngine(getSharedAudioContext);
+    const synthModeButtons = Array.from(
+      document.querySelectorAll('#synth-mode-group [data-synth-mode]')
+    );
+    const synthPresetButtons = Array.from(
+      document.querySelectorAll('#synth-preset-group [data-synth-preset]')
+    );
+    const synthOptions = document.getElementById('synth-options');
+    const synthReverseToggle = document.getElementById('synth-reverse-toggle');
+    const synthVolumeSlider = document.getElementById('synth-volume-slider');
+    const synthVolumeValue = document.getElementById('synth-volume-value');
+    const synthFilterHint = document.getElementById('synth-filter-hint');
+    const synthLfoHint = document.getElementById('synth-lfo-hint');
 
     const settings = loadSettings();
     const state = {
@@ -1035,6 +1412,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       staleTimerId: null,
       settingsHideTimerId: null,
       wakeLockSentinel: null,
+      chimeArmed: true,
+      lastChimeMs: 0,
+      synthOn: false,
+      synthAtPeak: false,
     };
 
     const reducedMotionMql =
@@ -1473,6 +1854,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       startScreen.classList.add('hidden');
       startScreen.setAttribute('aria-hidden', 'true');
 
+      chimePlayer.unlock();
       requestFullscreenSafe();
       acquireWakeLock();
       startGeolocation();
@@ -1499,6 +1881,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       startScreen.classList.add('hidden');
       startScreen.setAttribute('aria-hidden', 'true');
 
+      chimePlayer.unlock();
       requestFullscreenSafe();
       acquireWakeLock();
       syncSettingsControls();
@@ -1572,6 +1955,66 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       } else {
         levelAnimator.reset(levelRatio);
       }
+
+      checkSpeedChime(speedKmh);
+      updateSynth(speedKmh);
+    }
+
+    function checkSpeedChime(speedKmh) {
+      if (!Number.isFinite(speedKmh)) return;
+      const threshold = getRoadModePeakKmh(settings.roadMode);
+      if (speedKmh < threshold - CHIME_HYSTERESIS_KMH) {
+        state.chimeArmed = true;
+        return;
+      }
+      if (!settings.chimeEnabled || !state.chimeArmed || speedKmh < threshold) {
+        return;
+      }
+      const now = Date.now();
+      const cooldown = state.demoMode ? CHIME_DEMO_COOLDOWN_MS : CHIME_COOLDOWN_MS;
+      if (now - state.lastChimeMs < cooldown) return;
+      state.chimeArmed = false;
+      state.lastChimeMs = now;
+      chimePlayer.play();
+    }
+
+    function updateSynth(speedKmh) {
+      const usable =
+        state.started &&
+        Number.isFinite(speedKmh) &&
+        normalizeSynthMode(settings.synthMode) !== SYNTH_MODES.OFF &&
+        document.visibilityState === 'visible';
+      const modeConfig = getRoadModeConfig(settings.roadMode);
+      const startKmh = modeConfig.colorStartKmh;
+
+      if (!usable) {
+        state.synthOn = false;
+      } else if (speedKmh >= startKmh) {
+        state.synthOn = true;
+      } else if (speedKmh < startKmh - SYNTH_OFF_HYSTERESIS_KMH) {
+        state.synthOn = false;
+      }
+
+      if (!usable) {
+        state.synthAtPeak = false;
+      } else if (speedKmh >= modeConfig.peakKmh) {
+        state.synthAtPeak = true;
+      } else if (speedKmh < modeConfig.peakKmh - SYNTH_PEAK_HYSTERESIS_KMH) {
+        state.synthAtPeak = false;
+      }
+
+      const span = modeConfig.peakKmh - startKmh;
+      const progress =
+        usable && span > 0 ? clamp((speedKmh - startKmh) / span, 0, 1) : 0;
+      synthEngine.update({
+        active: state.synthOn,
+        progress,
+        mode: settings.synthMode,
+        reverse: settings.synthReverse,
+        presetId: settings.synthPreset,
+        volume: settings.synthVolume,
+        atPeak: state.synthAtPeak,
+      });
     }
 
     function refreshDisplay() {
@@ -1601,6 +2044,7 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         speedHorizon.classList.add('hidden');
       }
       levelAnimator.reset(0);
+      updateSynth(NaN);
       colorAnimator.setTarget({
         mode: settings.colorTheme === COLOR_THEMES.ASTRA ? 'rgb' : 'hsl',
         inactive: true,
@@ -1660,6 +2104,9 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       buildHorizonScales(activeMode);
       buildOnboardingGauge(activeMode);
       updateCustomStopConversionLabels();
+      if (chimeThresholdLabel) {
+        chimeThresholdLabel.textContent = String(getRoadModePeakKmh(activeMode));
+      }
     }
 
     function syncThemeControls() {
@@ -1797,6 +2244,46 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       updateCustomStopConversionLabels();
     }
 
+    function syncSynthControls() {
+      const mode = normalizeSynthMode(settings.synthMode);
+      synthModeButtons.forEach((btn) => {
+        btn.setAttribute(
+          'aria-pressed',
+          btn.dataset.synthMode === mode ? 'true' : 'false'
+        );
+      });
+      synthPresetButtons.forEach((btn) => {
+        btn.setAttribute(
+          'aria-pressed',
+          btn.dataset.synthPreset === normalizeSynthPreset(settings.synthPreset)
+            ? 'true'
+            : 'false'
+        );
+      });
+      if (synthOptions) {
+        synthOptions.classList.toggle('hidden', mode === SYNTH_MODES.OFF);
+      }
+      if (synthReverseToggle) {
+        synthReverseToggle.checked = Boolean(settings.synthReverse);
+      }
+      if (synthFilterHint) {
+        synthFilterHint.textContent = settings.synthReverse
+          ? '近づくと閉じる'
+          : '近づくと開く';
+      }
+      if (synthLfoHint) {
+        synthLfoHint.textContent = settings.synthReverse
+          ? '近づくと遅く'
+          : '近づくと速く';
+      }
+      if (synthVolumeSlider) {
+        synthVolumeSlider.value = String(settings.synthVolume);
+      }
+      if (synthVolumeValue) {
+        synthVolumeValue.textContent = `${Math.round(settings.synthVolume * 100)}%`;
+      }
+    }
+
     function syncSettingsControls() {
       syncRoadModeControls();
       applyDimmer();
@@ -1804,6 +2291,10 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       if (showHorizonToggle) {
         showHorizonToggle.checked = settings.showHorizon;
       }
+      if (chimeToggle) {
+        chimeToggle.checked = settings.chimeEnabled;
+      }
+      syncSynthControls();
       demoModeToggle.checked = state.demoMode;
       demoBar.classList.toggle('hidden', !state.demoMode);
       colorScreen.classList.toggle('is-demo-active', state.demoMode);
@@ -2088,6 +2579,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           return;
         }
         settings.roadMode = nextMode;
+        // Never chime just because the threshold moved
+        state.chimeArmed = false;
         saveSettings(settings);
         syncRoadModeControls();
         syncThemeControls();
@@ -2116,6 +2609,67 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
         settings.showHorizon = showHorizonToggle.checked;
         saveSettings(settings);
         refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    }
+
+    if (chimeToggle) {
+      chimeToggle.addEventListener('change', () => {
+        settings.chimeEnabled = chimeToggle.checked;
+        if (settings.chimeEnabled) {
+          chimePlayer.unlock();
+        }
+        saveSettings(settings);
+        resetSettingsAutoHideTimer();
+      });
+    }
+
+    synthModeButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        settings.synthMode = normalizeSynthMode(btn.dataset.synthMode);
+        if (settings.synthMode !== SYNTH_MODES.OFF) {
+          chimePlayer.unlock();
+        }
+        saveSettings(settings);
+        syncSynthControls();
+        refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    });
+
+    synthPresetButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        settings.synthPreset = normalizeSynthPreset(btn.dataset.synthPreset);
+        saveSettings(settings);
+        syncSynthControls();
+        refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    });
+
+    if (synthReverseToggle) {
+      synthReverseToggle.addEventListener('change', () => {
+        settings.synthReverse = synthReverseToggle.checked;
+        saveSettings(settings);
+        syncSynthControls();
+        refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    }
+
+    if (synthVolumeSlider) {
+      synthVolumeSlider.addEventListener('input', () => {
+        settings.synthVolume = clamp(Number(synthVolumeSlider.value), 0, 1);
+        saveSettings(settings);
+        syncSynthControls();
+        refreshDisplay();
+        resetSettingsAutoHideTimer();
+      });
+    }
+
+    if (chimeTestButton) {
+      chimeTestButton.addEventListener('click', () => {
+        chimePlayer.play();
         resetSettingsAutoHideTimer();
       });
     }
@@ -2184,6 +2738,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       settings.dimmer = DEFAULT_SETTINGS.dimmer;
       settings.showSpeed = DEFAULT_SETTINGS.showSpeed;
       settings.showHorizon = DEFAULT_SETTINGS.showHorizon;
+      settings.chimeEnabled = DEFAULT_SETTINGS.chimeEnabled;
+      settings.synthMode = DEFAULT_SETTINGS.synthMode;
+      settings.synthReverse = DEFAULT_SETTINGS.synthReverse;
+      settings.synthPreset = DEFAULT_SETTINGS.synthPreset;
+      settings.synthVolume = DEFAULT_SETTINGS.synthVolume;
       settings.colorTheme = DEFAULT_SETTINGS.colorTheme;
       settings.colorStops = cloneDefaultStops();
       state.demoSpeed = 0;
@@ -2218,6 +2777,11 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.started) {
         acquireWakeLock();
+        refreshDisplay();
+      } else if (document.visibilityState !== 'visible') {
+        // Stay silent while the app is in the background
+        synthEngine.teardown();
+        state.synthOn = false;
       }
     });
 
